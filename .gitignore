@@ -1,0 +1,15 @@
+# OS / Editor
+.DS_Store
+.idea/
+.vscode/
+
+# Rust / Wasm
+/target/
+**/target/
+pkg/
+
+# Node / Web
+node_modules/
+dist/
+.vite/
+*.local
