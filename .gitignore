@@ -7,9 +7,15 @@
 /target/
 **/target/
 pkg/
+web/public/elliot_wasm.wasm
 
 # Node / Web
 node_modules/
+web/node_modules/
 dist/
+web/dist/
 .vite/
 *.local
+
+# Scratch / Temp
+temp/

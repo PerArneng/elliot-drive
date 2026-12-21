@@ -1,0 +1,15 @@
+[package]
+name = "elliot-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+elliot-types = { path = "../elliot-types" }
+elliot-core = { path = "../elliot-core" }
+
+[lints]
+workspace = true

@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/elliot-types",
+    "crates/elliot-core",
+    "crates/elliot-wasm",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.lints.clippy]
+disallowed_methods = "deny"
+disallowed_macros = "deny"
