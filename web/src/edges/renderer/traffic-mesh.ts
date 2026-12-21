@@ -1,6 +1,8 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { terrainOrientation } from "../../core/terrain";
 import type { TrafficVehicleKind, TrafficVehicleSnapshot } from "../../types/drive";
+import { createContactShadowMaterial, createContactShadowTexture } from "./textures";
 
 export interface TrafficFleetMeshRig {
   readonly group: THREE.Group;
@@ -20,15 +22,29 @@ interface PooledVehicle {
   readonly ownMaterials: readonly THREE.Material[];
 }
 
-// Understated real-world Nordic car colors.
-const CAR_COLORS = [
-  0xb6bcc4, // Silver
-  0x1f3047, // Dark navy
-  0x273d31, // Forest green
-  0xe6e8ea, // Pearl white
-  0x4a5058, // Slate gray
-  0x5c1d24, // Deep burgundy
-] as const;
+// Tail lamps glow steadily (crisp red against the lens housing); brake lamps flare well above the bloom threshold.
+const TAIL_LENS_COLOR = 0x7a0e10;
+const TAIL_EMISSIVE_INTENSITY = 0.7;
+const BRAKE_LENS_COLOR = 0xff3b2f;
+const BRAKE_EMISSIVE_INTENSITY = 3.6;
+const HEADLIGHT_EMISSIVE_INTENSITY = 1.6;
+const HEADLIGHT_HONK_INTENSITY = 5.4;
+
+// Understated real-world Nordic car colors, with per-paint metallic flake and base roughness under a clearcoat.
+interface CarPaint {
+  readonly color: number;
+  readonly metalness: number;
+  readonly roughness: number;
+}
+
+const CAR_COLORS: readonly CarPaint[] = [
+  { color: 0xb6bcc4, metalness: 0.78, roughness: 0.34 }, // Silver metallic
+  { color: 0x1f3047, metalness: 0.6, roughness: 0.32 }, // Dark navy metallic
+  { color: 0x273d31, metalness: 0.55, roughness: 0.34 }, // Forest green metallic
+  { color: 0xe6e8ea, metalness: 0.12, roughness: 0.3 }, // Pearl white (solid)
+  { color: 0x4a5058, metalness: 0.7, roughness: 0.33 }, // Slate gray metallic
+  { color: 0x5c1d24, metalness: 0.58, roughness: 0.32 }, // Deep burgundy metallic
+];
 
 // Realistic Scandinavian freight lorry liveries.
 interface LorryLivery {
@@ -122,21 +138,27 @@ interface SharedResources {
   readonly mats: Set<THREE.Material>;
   readonly texs: Set<THREE.Texture>;
   readonly tireMat: THREE.MeshStandardMaterial;
-  readonly rimMat: THREE.MeshStandardMaterial;
-  readonly spokeDarkMat: THREE.MeshStandardMaterial;
-  readonly glassMat: THREE.MeshStandardMaterial;
+  readonly rimMat: THREE.MeshPhysicalMaterial;
+  readonly wheelWellMat: THREE.MeshStandardMaterial;
+  readonly brakeDiscMat: THREE.MeshStandardMaterial;
+  readonly glassMat: THREE.MeshPhysicalMaterial;
   readonly trimBlackMat: THREE.MeshStandardMaterial;
+  readonly glossBlackMat: THREE.MeshPhysicalMaterial;
   readonly chassisMat: THREE.MeshStandardMaterial;
   readonly chromeMat: THREE.MeshStandardMaterial;
   readonly plateMat: THREE.MeshStandardMaterial;
   readonly markerAmberMat: THREE.MeshStandardMaterial;
+  readonly contactShadowMat: THREE.MeshBasicMaterial;
   readonly glowGeo: THREE.PlaneGeometry;
   readonly headlightGlowGeo: THREE.PlaneGeometry;
   readonly plateGeo: THREE.PlaneGeometry;
   readonly busDestGeo: THREE.PlaneGeometry;
   readonly carBodyGeo: THREE.ExtrudeGeometry;
   readonly carCabinGeo: THREE.ExtrudeGeometry;
+  readonly contactShadowGeos: Readonly<Record<TrafficVehicleKind, THREE.PlaneGeometry>>;
   readonly boxGeo: (w: number, h: number, d: number) => THREE.BoxGeometry;
+  readonly planeGeo: (w: number, h: number) => THREE.PlaneGeometry;
+  readonly paint: (key: string, create: () => THREE.Material) => THREE.Material;
   readonly busDestMats: readonly THREE.MeshStandardMaterial[];
   readonly carWheelGeos: WheelGeos;
   readonly lorryWheelGeos: WheelGeos;
@@ -144,10 +166,14 @@ interface SharedResources {
 }
 
 interface WheelGeos {
-  readonly tire: THREE.CylinderGeometry;
-  readonly rim: THREE.CylinderGeometry;
-  readonly hub: THREE.CylinderGeometry;
-  readonly spoke: THREE.BoxGeometry;
+  /** Lathe-turned tyre with rounded shoulders and sidewalls (axis along X). */
+  readonly tire: THREE.BufferGeometry;
+  /** Dark recessed rim barrel / wheel well seen between the spokes. */
+  readonly well: THREE.CylinderGeometry;
+  /** Brake disc peeking through the spokes. */
+  readonly disc: THREE.CylinderGeometry;
+  /** Merged metallic rim lips, five spokes, centre cap and lug nuts on both faces (one draw call). */
+  readonly rimFace: THREE.BufferGeometry;
   readonly radius: number;
   readonly width: number;
 }
@@ -157,29 +183,77 @@ function track<Base, T extends Base>(set: Set<Base>, item: T): T {
   return item;
 }
 
+function createTireGeometry(radius: number, width: number): THREE.BufferGeometry {
+  const hw = width / 2;
+  const profile = [
+    new THREE.Vector2(radius * 0.64, -hw),
+    new THREE.Vector2(radius * 0.88, -hw),
+    new THREE.Vector2(radius * 0.97, -hw * 0.9),
+    new THREE.Vector2(radius, -hw * 0.66),
+    new THREE.Vector2(radius, hw * 0.66),
+    new THREE.Vector2(radius * 0.97, hw * 0.9),
+    new THREE.Vector2(radius * 0.88, hw),
+    new THREE.Vector2(radius * 0.64, hw),
+  ];
+  const geo = new THREE.LatheGeometry(profile, 22);
+  geo.rotateZ(Math.PI / 2);
+  return geo;
+}
+
+function createRimFaceGeometry(radius: number, width: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const spokeCount = 5;
+  for (const face of [-1, 1]) {
+    const faceX = face * (width / 2 + 0.008);
+
+    const lip = new THREE.TorusGeometry(radius * 0.625, radius * 0.035, 6, 22);
+    lip.rotateY(Math.PI / 2);
+    lip.translate(faceX, 0, 0);
+    parts.push(lip);
+
+    for (let i = 0; i < spokeCount; i += 1) {
+      const spoke = new THREE.BoxGeometry(0.022, radius * 0.5, radius * 0.12);
+      spoke.translate(0, radius * 0.37, 0);
+      spoke.rotateX((i / spokeCount) * Math.PI * 2);
+      spoke.translate(faceX, 0, 0);
+      parts.push(spoke);
+
+      const lug = new THREE.CylinderGeometry(radius * 0.028, radius * 0.028, 0.03, 6);
+      lug.rotateZ(Math.PI / 2);
+      lug.translate(0, radius * 0.2, 0);
+      lug.rotateX(((i + 0.5) / spokeCount) * Math.PI * 2);
+      lug.translate(faceX + face * 0.006, 0, 0);
+      parts.push(lug);
+    }
+
+    const cap = new THREE.CylinderGeometry(radius * 0.12, radius * 0.15, 0.03, 12);
+    cap.rotateZ(Math.PI / 2);
+    cap.translate(faceX + face * 0.004, 0, 0);
+    parts.push(cap);
+  }
+  const merged = mergeGeometries(parts, false);
+  for (const part of parts) {
+    part.dispose();
+  }
+  return merged ?? new THREE.BufferGeometry();
+}
+
 function createWheelGeos(
   geos: Set<THREE.BufferGeometry>,
   radius: number,
   width: number,
 ): WheelGeos {
-  const tire = track(geos, new THREE.CylinderGeometry(radius, radius, width, 18));
-  tire.rotateZ(Math.PI / 2);
+  const tire = track(geos, createTireGeometry(radius, width));
 
-  const rim = track(
-    geos,
-    new THREE.CylinderGeometry(radius * 0.62, radius * 0.62, width + 0.016, 14),
-  );
-  rim.rotateZ(Math.PI / 2);
+  const well = track(geos, new THREE.CylinderGeometry(radius * 0.64, radius * 0.64, width * 0.94, 18));
+  well.rotateZ(Math.PI / 2);
 
-  const hub = track(
-    geos,
-    new THREE.CylinderGeometry(radius * 0.22, radius * 0.22, width + 0.032, 10),
-  );
-  hub.rotateZ(Math.PI / 2);
+  const disc = track(geos, new THREE.CylinderGeometry(radius * 0.5, radius * 0.5, width * 0.99, 16));
+  disc.rotateZ(Math.PI / 2);
 
-  const spoke = track(geos, new THREE.BoxGeometry(width + 0.024, radius * 1.12, radius * 0.16));
+  const rimFace = track(geos, createRimFaceGeometry(radius, width));
 
-  return { tire, rim, hub, spoke, radius, width };
+  return { tire, well, disc, rimFace, radius, width };
 }
 
 function buildWheel(shared: SharedResources, wg: WheelGeos): THREE.Group {
@@ -190,20 +264,85 @@ function buildWheel(shared: SharedResources, wg: WheelGeos): THREE.Group {
   tire.receiveShadow = true;
   pivot.add(tire);
 
-  const rim = new THREE.Mesh(wg.rim, shared.rimMat);
-  pivot.add(rim);
-
-  const hub = new THREE.Mesh(wg.hub, shared.spokeDarkMat);
-  pivot.add(hub);
-
-  // Two crossed bars read cleanly as spinning spokes at all speeds.
-  const spokeA = new THREE.Mesh(wg.spoke, shared.spokeDarkMat);
-  pivot.add(spokeA);
-  const spokeB = new THREE.Mesh(wg.spoke, shared.spokeDarkMat);
-  spokeB.rotation.x = Math.PI / 2;
-  pivot.add(spokeB);
+  pivot.add(new THREE.Mesh(wg.well, shared.wheelWellMat));
+  pivot.add(new THREE.Mesh(wg.disc, shared.brakeDiscMat));
+  pivot.add(new THREE.Mesh(wg.rimFace, shared.rimMat));
 
   return pivot;
+}
+
+function createContactShadowPlane(
+  geos: Set<THREE.BufferGeometry>,
+  width: number,
+  length: number,
+): THREE.PlaneGeometry {
+  const geo = track(geos, new THREE.PlaneGeometry(width, length));
+  geo.rotateX(-Math.PI / 2);
+  return geo;
+}
+
+function addContactShadow(shared: SharedResources, group: THREE.Group, kind: TrafficVehicleKind): void {
+  const shadow = new THREE.Mesh(shared.contactShadowGeos[kind], shared.contactShadowMat);
+  shadow.position.y = 0.02;
+  shadow.renderOrder = -1;
+  group.add(shadow);
+}
+
+/**
+ * Adds a sloped glass pane with a gloss-black frame (and optional wipers) flush on a body panel.
+ * `normal` is the outward panel normal in vehicle space; the pane's local +Z faces along it.
+ */
+function addFramedPane(
+  shared: SharedResources,
+  group: THREE.Group,
+  center: THREE.Vector3,
+  normal: THREE.Vector3,
+  width: number,
+  height: number,
+  wipers: boolean,
+): void {
+  // Basis: local +Z along the panel normal, local +Y up the slope, so the pane's bottom edge is the low edge.
+  const zAxis = normal.clone().normalize();
+  const yAxis = new THREE.Vector3(0, 1, 0).addScaledVector(zAxis, -zAxis.y).normalize();
+  const xAxis = new THREE.Vector3().crossVectors(yAxis, zAxis);
+  const quat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis));
+
+  const frame = new THREE.Mesh(shared.planeGeo(width + 0.1, height + 0.08), shared.glossBlackMat);
+  frame.quaternion.copy(quat);
+  frame.position.copy(center);
+  group.add(frame);
+
+  const pane = new THREE.Mesh(shared.planeGeo(width, height), shared.glassMat);
+  pane.quaternion.copy(quat);
+  pane.position.copy(center).addScaledVector(normal, 0.008);
+  group.add(pane);
+
+  if (wipers) {
+    const wiperGeo = shared.boxGeo(width * 0.42, 0.024, 0.02);
+    for (const side of [-1, 1]) {
+      const wiper = new THREE.Mesh(wiperGeo, shared.trimBlackMat);
+      wiper.position.set(side * width * 0.2 - width * 0.04, -height / 2 + 0.07, 0.014);
+      wiper.rotation.z = 0.12;
+      pane.add(wiper);
+    }
+  }
+}
+
+function addFlatWipers(
+  shared: SharedResources,
+  group: THREE.Group,
+  y: number,
+  z: number,
+  spread: number,
+  length: number,
+): void {
+  const wiperGeo = shared.boxGeo(length, 0.032, 0.03);
+  for (const side of [-1, 1]) {
+    const wiper = new THREE.Mesh(wiperGeo, shared.trimBlackMat);
+    wiper.position.set(side * spread - spread * 0.25, y, z);
+    wiper.rotation.z = 0.2;
+    group.add(wiper);
+  }
 }
 
 function createCarProfileGeometry(geos: Set<THREE.BufferGeometry>): THREE.ExtrudeGeometry {
@@ -226,7 +365,7 @@ function createCarProfileGeometry(geos: Set<THREE.BufferGeometry>): THREE.Extrud
     bevelEnabled: true,
     bevelThickness: 0.06,
     bevelSize: 0.04,
-    bevelSegments: 2,
+    bevelSegments: 3,
   });
   geo.translate(0, 0, -0.86);
   geo.rotateY(Math.PI / 2);
@@ -255,6 +394,8 @@ function createSharedResources(): SharedResources {
   const mats = new Set<THREE.Material>();
   const texs = new Set<THREE.Texture>();
   const boxCache = new Map<string, THREE.BoxGeometry>();
+  const planeCache = new Map<string, THREE.PlaneGeometry>();
+  const paintCache = new Map<string, THREE.Material>();
 
   const boxGeo = (w: number, h: number, d: number): THREE.BoxGeometry => {
     const key = `${w}|${h}|${d}`;
@@ -266,7 +407,28 @@ function createSharedResources(): SharedResources {
     return geo;
   };
 
+  const planeGeo = (w: number, h: number): THREE.PlaneGeometry => {
+    const key = `${w}|${h}`;
+    let geo = planeCache.get(key);
+    if (!geo) {
+      geo = track(geos, new THREE.PlaneGeometry(w, h));
+      planeCache.set(key, geo);
+    }
+    return geo;
+  };
+
+  // Body paints are shared per livery so a dozen vehicles compile and upload only a handful of materials.
+  const paint = (key: string, create: () => THREE.Material): THREE.Material => {
+    let mat = paintCache.get(key);
+    if (!mat) {
+      mat = track(mats, create());
+      paintCache.set(key, mat);
+    }
+    return mat;
+  };
+
   const plateTex = track(texs, createSwedishPlateTexture());
+  const contactShadowTex = track(texs, createContactShadowTexture());
 
   return {
     geos,
@@ -274,36 +436,59 @@ function createSharedResources(): SharedResources {
     texs,
     tireMat: track(
       mats,
-      new THREE.MeshStandardMaterial({ color: 0x1a1c20, roughness: 0.92, metalness: 0.05 }),
+      new THREE.MeshStandardMaterial({ color: 0x111214, roughness: 0.95, metalness: 0.0 }),
     ),
     rimMat: track(
       mats,
-      new THREE.MeshStandardMaterial({ color: 0xbac0c8, roughness: 0.3, metalness: 0.78 }),
+      new THREE.MeshPhysicalMaterial({
+        color: 0xc6cbd2,
+        roughness: 0.24,
+        metalness: 0.92,
+        clearcoat: 0.6,
+        clearcoatRoughness: 0.12,
+        envMapIntensity: 1.3,
+      }),
     ),
-    spokeDarkMat: track(
+    wheelWellMat: track(
       mats,
-      new THREE.MeshStandardMaterial({ color: 0x3b4047, roughness: 0.45, metalness: 0.65 }),
+      new THREE.MeshStandardMaterial({ color: 0x0c0d0f, roughness: 0.8, metalness: 0.2 }),
+    ),
+    brakeDiscMat: track(
+      mats,
+      new THREE.MeshStandardMaterial({ color: 0x7c7f84, roughness: 0.42, metalness: 0.85 }),
     ),
     glassMat: track(
       mats,
-      new THREE.MeshStandardMaterial({
-        color: 0x16202a,
-        roughness: 0.12,
-        metalness: 0.72,
-        envMapIntensity: 1.25,
+      new THREE.MeshPhysicalMaterial({
+        color: 0x17212b,
+        roughness: 0.04,
+        metalness: 0.35,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.02,
+        envMapIntensity: 1.6,
       }),
     ),
     trimBlackMat: track(
       mats,
-      new THREE.MeshStandardMaterial({ color: 0x1e2126, roughness: 0.72, metalness: 0.15 }),
+      new THREE.MeshStandardMaterial({ color: 0x1a1c20, roughness: 0.72, metalness: 0.12 }),
+    ),
+    glossBlackMat: track(
+      mats,
+      new THREE.MeshPhysicalMaterial({
+        color: 0x0b0c0e,
+        roughness: 0.3,
+        metalness: 0.1,
+        clearcoat: 0.8,
+        clearcoatRoughness: 0.1,
+      }),
     ),
     chassisMat: track(
       mats,
-      new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.85, metalness: 0.3 }),
+      new THREE.MeshStandardMaterial({ color: 0x23262b, roughness: 0.85, metalness: 0.3 }),
     ),
     chromeMat: track(
       mats,
-      new THREE.MeshStandardMaterial({ color: 0xd0d4da, roughness: 0.22, metalness: 0.88 }),
+      new THREE.MeshStandardMaterial({ color: 0xd4d8de, roughness: 0.14, metalness: 0.95, envMapIntensity: 1.4 }),
     ),
     plateMat: track(
       mats,
@@ -318,13 +503,21 @@ function createSharedResources(): SharedResources {
         roughness: 0.3,
       }),
     ),
+    contactShadowMat: track(mats, createContactShadowMaterial(contactShadowTex, 0.72)),
     glowGeo: track(geos, new THREE.PlaneGeometry(0.46, 0.3)),
     headlightGlowGeo: track(geos, new THREE.PlaneGeometry(0.95, 0.65)),
     plateGeo: track(geos, new THREE.PlaneGeometry(0.52, 0.13)),
     busDestGeo: track(geos, new THREE.PlaneGeometry(1.88, 0.34)),
     carBodyGeo: createCarProfileGeometry(geos),
     carCabinGeo: createCarCabinGlassGeometry(geos),
+    contactShadowGeos: {
+      car: createContactShadowPlane(geos, 2.5, 5.4),
+      lorry: createContactShadowPlane(geos, 3.2, 8.4),
+      bus: createContactShadowPlane(geos, 3.3, 10.6),
+    },
     boxGeo,
+    planeGeo,
+    paint,
     busDestMats: BUS_LIVERIES.map((livery) => {
       const tex = track(texs, createBusDestinationTexture(livery.routeText));
       return track(
@@ -352,11 +545,11 @@ function createPerVehicleLightMaterials(): {
 } {
   return {
     brakeLightMat: new THREE.MeshStandardMaterial({
-      color: 0x9c1818,
+      color: TAIL_LENS_COLOR,
       emissive: 0xff1e18,
-      emissiveIntensity: 0.55,
-      roughness: 0.24,
-      metalness: 0.12,
+      emissiveIntensity: TAIL_EMISSIVE_INTENSITY,
+      roughness: 0.12,
+      metalness: 0.1,
     }),
     brakeGlowMat: new THREE.MeshBasicMaterial({
       color: 0xff2b20,
@@ -366,10 +559,10 @@ function createPerVehicleLightMaterials(): {
       blending: THREE.AdditiveBlending,
     }),
     headlightMat: new THREE.MeshStandardMaterial({
-      color: 0xf4f4ec,
-      emissive: 0xfff3d6,
-      emissiveIntensity: 1.4,
-      roughness: 0.18,
+      color: 0xf6f6f0,
+      emissive: 0xfff6e4,
+      emissiveIntensity: HEADLIGHT_EMISSIVE_INTENSITY,
+      roughness: 0.08,
       metalness: 0.1,
     }),
     headlightFlashMat: new THREE.MeshBasicMaterial({
@@ -385,22 +578,31 @@ function createPerVehicleLightMaterials(): {
 function buildCarMesh(shared: SharedResources, colorIndex: number): PooledVehicle {
   const group = new THREE.Group();
   group.rotation.order = "YXZ";
-  const color = CAR_COLORS[normalizeColorIndex(colorIndex) % CAR_COLORS.length] ?? CAR_COLORS[0];
+  const paintIdx = normalizeColorIndex(colorIndex) % CAR_COLORS.length;
+  const carPaint = CAR_COLORS[paintIdx] ?? CAR_COLORS[0]!;
 
-  const paintMat = new THREE.MeshStandardMaterial({
-    color,
-    metalness: 0.58,
-    roughness: 0.24,
-    envMapIntensity: 1.15,
-  });
+  // Deep wet automotive lacquer: metallic base coat under a glossy clearcoat.
+  const paintMat = shared.paint(
+    `car|${paintIdx}`,
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: carPaint.color,
+        metalness: carPaint.metalness,
+        roughness: carPaint.roughness,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.08,
+        envMapIntensity: 1.25,
+      }),
+  );
   const lights = createPerVehicleLightMaterials();
   const ownMaterials: THREE.Material[] = [
-    paintMat,
     lights.brakeLightMat,
     lights.brakeGlowMat,
     lights.headlightMat,
     lights.headlightFlashMat,
   ];
+
+  addContactShadow(shared, group, "car");
 
   // Sculpted Nordic sedan/estate body facing -Z.
   const body = new THREE.Mesh(shared.carBodyGeo, paintMat);
@@ -411,6 +613,29 @@ function buildCarMesh(shared: SharedResources, colorIndex: number): PooledVehicl
   // Dark tinted wrap cabin window band.
   const glass = new THREE.Mesh(shared.carCabinGeo, shared.glassMat);
   group.add(glass);
+
+  // Framed windshield with wipers and rear hatch glass, laid flush on the painted body slopes
+  // (body surface sits 0.04 m outside the profile line because of the extrude bevel).
+  const windshieldNormal = new THREE.Vector3(0, 0.8, -0.6);
+  addFramedPane(
+    shared,
+    group,
+    new THREE.Vector3(0, 1.14, -0.74).addScaledVector(windshieldNormal, 0.046),
+    windshieldNormal,
+    1.46,
+    0.66,
+    true,
+  );
+  const rearNormal = new THREE.Vector3(0, 0.778, 0.628);
+  addFramedPane(
+    shared,
+    group,
+    new THREE.Vector3(0, 1.127, 1.863).addScaledVector(rearNormal, 0.046),
+    rearNormal,
+    1.32,
+    0.46,
+    false,
+  );
 
   // Thin B-pillars and C-pillars for realistic window division.
   const pillarGeo = shared.boxGeo(1.88, 0.42, 0.09);
@@ -446,9 +671,14 @@ function buildCarMesh(shared: SharedResources, colorIndex: number): PooledVehicl
 
   // Headlights & honk-flash glow planes (facing -Z).
   const headGeo = shared.boxGeo(0.36, 0.14, 0.1);
+  const headBezelGeo = shared.boxGeo(0.42, 0.2, 0.08);
   for (const sx of [-1, 1]) {
+    const bezel = new THREE.Mesh(headBezelGeo, shared.glossBlackMat);
+    bezel.position.set(sx * 0.68, 0.66, -2.265);
+    group.add(bezel);
+
     const lamp = new THREE.Mesh(headGeo, lights.headlightMat);
-    lamp.position.set(sx * 0.68, 0.66, -2.26);
+    lamp.position.set(sx * 0.68, 0.66, -2.265);
     group.add(lamp);
 
     const flash = new THREE.Mesh(shared.headlightGlowGeo, lights.headlightFlashMat);
@@ -459,7 +689,12 @@ function buildCarMesh(shared: SharedResources, colorIndex: number): PooledVehicl
 
   // Rear brake/tail light clusters & glow planes (facing +Z).
   const tailGeo = shared.boxGeo(0.42, 0.14, 0.1);
+  const tailBezelGeo = shared.boxGeo(0.48, 0.2, 0.08);
   for (const sx of [-1, 1]) {
+    const bezel = new THREE.Mesh(tailBezelGeo, shared.glossBlackMat);
+    bezel.position.set(sx * 0.64, 0.78, 2.235);
+    group.add(bezel);
+
     const tail = new THREE.Mesh(tailGeo, lights.brakeLightMat);
     tail.position.set(sx * 0.64, 0.78, 2.24);
     group.add(tail);
@@ -515,32 +750,50 @@ function buildLorryMesh(shared: SharedResources, colorIndex: number): PooledVehi
   const livery =
     LORRY_LIVERIES[normalizeColorIndex(colorIndex) % LORRY_LIVERIES.length] ?? LORRY_LIVERIES[0]!;
 
-  const cabMat = new THREE.MeshStandardMaterial({
-    color: livery.cab,
-    metalness: 0.35,
-    roughness: 0.36,
-    envMapIntensity: 0.9,
-  });
-  const boxMat = new THREE.MeshStandardMaterial({
-    color: livery.box,
-    metalness: 0.14,
-    roughness: 0.52,
-  });
-  const stripeMat = new THREE.MeshStandardMaterial({
-    color: livery.stripe,
-    metalness: 0.2,
-    roughness: 0.46,
-  });
+  const liveryIdx = normalizeColorIndex(colorIndex) % LORRY_LIVERIES.length;
+  const cabMat = shared.paint(
+    `lorry-cab|${liveryIdx}`,
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: livery.cab,
+        metalness: 0.3,
+        roughness: 0.34,
+        clearcoat: 0.5,
+        clearcoatRoughness: 0.14,
+        envMapIntensity: 1.0,
+      }),
+  );
+  const boxMat = shared.paint(
+    `lorry-box|${liveryIdx}`,
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: livery.box,
+        metalness: 0.12,
+        roughness: 0.48,
+        clearcoat: 0.35,
+        clearcoatRoughness: 0.25,
+      }),
+  );
+  const stripeMat = shared.paint(
+    `lorry-stripe|${liveryIdx}`,
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: livery.stripe,
+        metalness: 0.18,
+        roughness: 0.42,
+        clearcoat: 0.5,
+        clearcoatRoughness: 0.2,
+      }),
+  );
   const lights = createPerVehicleLightMaterials();
   const ownMaterials: THREE.Material[] = [
-    cabMat,
-    boxMat,
-    stripeMat,
     lights.brakeLightMat,
     lights.brakeGlowMat,
     lights.headlightMat,
     lights.headlightFlashMat,
   ];
+
+  addContactShadow(shared, group, "lorry");
 
   // Chassis rails underneath cargo box & cab.
   const frame = new THREE.Mesh(shared.boxGeo(1.72, 0.34, 6.8), shared.chassisMat);
@@ -563,9 +816,14 @@ function buildLorryMesh(shared: SharedResources, colorIndex: number): PooledVehi
   group.add(fairing);
 
   // Wrap-around dark windshield & cab side windows.
+  const windshieldFrame = new THREE.Mesh(shared.boxGeo(2.26, 0.88, 0.04), shared.glossBlackMat);
+  windshieldFrame.position.set(0, 2.15, -3.64);
+  group.add(windshieldFrame);
+
   const windshield = new THREE.Mesh(shared.boxGeo(2.14, 0.76, 0.08), shared.glassMat);
   windshield.position.set(0, 2.15, -3.63);
   group.add(windshield);
+  addFlatWipers(shared, group, 1.83, -3.685, 0.5, 0.8);
 
   const sideWinGeo = shared.boxGeo(0.06, 0.68, 1.18);
   for (const sx of [-1, 1]) {
@@ -708,32 +966,47 @@ function buildBusMesh(shared: SharedResources, colorIndex: number): PooledVehicl
   const livery = BUS_LIVERIES[liveryIdx] ?? BUS_LIVERIES[0]!;
   const destMat = shared.busDestMats[liveryIdx] ?? shared.busDestMats[0]!;
 
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color: livery.body,
-    metalness: 0.25,
-    roughness: 0.34,
-    envMapIntensity: 0.95,
-  });
-  const stripeMat = new THREE.MeshStandardMaterial({
-    color: livery.stripe,
-    metalness: 0.14,
-    roughness: 0.42,
-  });
-  const hvacMat = new THREE.MeshStandardMaterial({
-    color: 0xd0d4d9,
-    metalness: 0.22,
-    roughness: 0.55,
-  });
+  const bodyMat = shared.paint(
+    `bus-body|${liveryIdx}`,
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: livery.body,
+        metalness: 0.2,
+        roughness: 0.32,
+        clearcoat: 0.5,
+        clearcoatRoughness: 0.12,
+        envMapIntensity: 1.0,
+      }),
+  );
+  const stripeMat = shared.paint(
+    `bus-stripe|${liveryIdx}`,
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: livery.stripe,
+        metalness: 0.12,
+        roughness: 0.4,
+        clearcoat: 0.5,
+        clearcoatRoughness: 0.18,
+      }),
+  );
+  const hvacMat = shared.paint(
+    "bus-hvac",
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: 0xd0d4d9,
+        metalness: 0.22,
+        roughness: 0.55,
+      }),
+  );
   const lights = createPerVehicleLightMaterials();
   const ownMaterials: THREE.Material[] = [
-    bodyMat,
-    stripeMat,
-    hvacMat,
     lights.brakeLightMat,
     lights.brakeGlowMat,
     lights.headlightMat,
     lights.headlightFlashMat,
   ];
+
+  addContactShadow(shared, group, "bus");
 
   // Low-floor Swedish city/regional bus shell (~9.6m long, 2.52m wide).
   const body = new THREE.Mesh(shared.boxGeo(2.52, 2.54, 9.52), bodyMat);
@@ -777,14 +1050,19 @@ function buildBusMesh(shared: SharedResources, colorIndex: number): PooledVehicl
   }
 
   // Tall panoramic front windshield.
+  const frontWinFrame = new THREE.Mesh(shared.boxGeo(2.42, 1.56, 0.04), shared.glossBlackMat);
+  frontWinFrame.position.set(0, 1.76, -4.765);
+  group.add(frontWinFrame);
+
   const frontWin = new THREE.Mesh(shared.boxGeo(2.3, 1.48, 0.08), shared.glassMat);
   frontWin.position.set(0, 1.78, -4.75);
   group.add(frontWin);
+  addFlatWipers(shared, group, 1.12, -4.8, 0.55, 0.92);
 
-  // Glowing amber LED front destination strip above windshield.
+  // Glowing amber LED front destination strip above windshield (in front of the glass edge).
   const destSign = new THREE.Mesh(shared.busDestGeo, destMat);
   destSign.rotation.y = Math.PI;
-  destSign.position.set(0, 2.66, -4.77);
+  destSign.position.set(0, 2.66, -4.8);
   group.add(destSign);
 
   // Coach side mirrors protruding forward.
@@ -957,21 +1235,21 @@ export function createTrafficFleetMesh(): TrafficFleetMeshRig {
 
         // Bright red brake lights when braking; subtle red tail lights otherwise.
         if (vehicle.braking) {
-          entry.brakeLightMat.color.setHex(0xff3b2f);
-          entry.brakeLightMat.emissiveIntensity = 3.6;
+          entry.brakeLightMat.color.setHex(BRAKE_LENS_COLOR);
+          entry.brakeLightMat.emissiveIntensity = BRAKE_EMISSIVE_INTENSITY;
           entry.brakeGlowMat.opacity = 0.36;
         } else {
-          entry.brakeLightMat.color.setHex(0x9c1818);
-          entry.brakeLightMat.emissiveIntensity = 0.55;
+          entry.brakeLightMat.color.setHex(TAIL_LENS_COLOR);
+          entry.brakeLightMat.emissiveIntensity = TAIL_EMISSIVE_INTENSITY;
           entry.brakeGlowMat.opacity = 0.0;
         }
 
         // Mandatory Nordic DRL/low-beams on; bright double-flash when honking!
         if (vehicle.honking && flashPulse) {
-          entry.headlightMat.emissiveIntensity = 5.4;
+          entry.headlightMat.emissiveIntensity = HEADLIGHT_HONK_INTENSITY;
           entry.headlightFlashMat.opacity = 0.58;
         } else {
-          entry.headlightMat.emissiveIntensity = 1.4;
+          entry.headlightMat.emissiveIntensity = HEADLIGHT_EMISSIVE_INTENSITY;
           entry.headlightFlashMat.opacity = 0.0;
         }
       }

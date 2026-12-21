@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { DRIVER_SEAT_OFFSET_X, MAX_REFERENCE_SPEED_MPS } from "../../core/camera";
 import type { DriveGear, DriveSnapshot } from "../../types/drive";
+import { createLeatherGrainNormalTexture } from "./textures";
 
 export interface VolvoDashboardRig {
   readonly group: THREE.Group;
@@ -52,6 +53,52 @@ function makeCanvasTexture(
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
+  textures.push(texture);
+  return texture;
+}
+
+/**
+ * Light-grey woven headliner / pillar fabric with a soft top-to-bottom light falloff so the
+ * A-pillars and header read as shaded cloth instead of flat cream plastic.
+ */
+function createHeadlinerFabricTexture(textures: THREE.Texture[]): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const grad = ctx.createLinearGradient(0, 0, 0, size);
+    grad.addColorStop(0, "#8c8a86");
+    grad.addColorStop(0.5, "#7d7b77");
+    grad.addColorStop(1, "#66645f");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+    let seed = 7177;
+    const rand = (): number => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    // Fine woven cross-hatch.
+    for (let y = 0; y < size; y += 2) {
+      ctx.fillStyle = `rgba(40, 38, 36, ${0.05 + rand() * 0.05})`;
+      ctx.fillRect(0, y, size, 1);
+    }
+    for (let x = 0; x < size; x += 2) {
+      ctx.fillStyle = `rgba(255, 252, 245, ${0.03 + rand() * 0.04})`;
+      ctx.fillRect(x, 0, 1, size);
+    }
+    // Fibre speckle.
+    for (let i = 0; i < 900; i += 1) {
+      const shade = rand() > 0.5 ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.1)";
+      ctx.fillStyle = shade;
+      ctx.fillRect(Math.floor(rand() * size), Math.floor(rand() * size), 1, 1);
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
   textures.push(texture);
   return texture;
 }
@@ -541,7 +588,7 @@ interface DoorPanelMaterials {
   readonly darkRecessMat: THREE.Material;
   readonly buttonMat: THREE.Material;
   readonly switchDotMat: THREE.Material;
-  readonly aPillarBeigeMat: THREE.Material;
+  readonly headlinerMat: THREE.Material;
   readonly speakerGrilleMat: THREE.Material;
   readonly bodyPaintMaterial: THREE.Material;
   readonly mirrorGlassMat: THREE.Material;
@@ -789,10 +836,10 @@ function createDoorPanelAndMirror(
   sailPanel.rotation.x = 0.32;
   doorGroup.add(sailPanel);
 
-  // Beige/cream upper door window frame rail matching headliner/A-pillar.
+  // Fabric-wrapped upper door window frame rail matching headliner/A-pillar.
   const upperWindowFrame = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.072, 0.068, 0.96)),
-    mats.aPillarBeigeMat,
+    mats.headlinerMat,
   );
   upperWindowFrame.position.set(side * 0.825, 1.59, 0.08);
   doorGroup.add(upperWindowFrame);
@@ -814,7 +861,7 @@ function createDoorPanelAndMirror(
 
   const bPillarUpper = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.095, 0.64, 0.145)),
-    mats.aPillarBeigeMat,
+    mats.headlinerMat,
   );
   bPillarUpper.position.set(side * 0.885, 1.3, 0.52);
   bPillarUpper.rotation.z = side * 0.18;
@@ -905,20 +952,35 @@ export function createVolvoDashboard(options: VolvoDashboardOptions = {}): Volvo
   const bodyPaintMaterial =
     options.bodyPaintMaterial ??
     trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x111317,
-        roughness: 0.16,
-        metalness: 0.72,
-        envMapIntensity: 1.45,
+      new THREE.MeshPhysicalMaterial({
+        color: 0x0e1014,
+        roughness: 0.3,
+        metalness: 0.6,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.08,
+        envMapIntensity: 1.35,
       }),
     );
+
+  // Fine pebbled leather / soft-touch grain shared by the dash pad, door bolsters and wheel rim.
+  const leatherGrainTex = createLeatherGrainNormalTexture();
+  leatherGrainTex.wrapS = THREE.RepeatWrapping;
+  leatherGrainTex.wrapT = THREE.RepeatWrapping;
+  leatherGrainTex.repeat.set(10, 4);
+  textures.push(leatherGrainTex);
+  const rimGrainTex = leatherGrainTex.clone();
+  rimGrainTex.repeat.set(36, 3);
+  textures.push(rimGrainTex);
+  const leatherNormalScale = new THREE.Vector2(0.35, 0.35);
 
   // Authentic 2008 Volvo V70 interior materials.
   const dashMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x2b2d30,
-      roughness: 0.88,
+      roughness: 0.8,
       metalness: 0.05,
+      normalMap: leatherGrainTex,
+      normalScale: leatherNormalScale,
     }),
   );
   const binnacleMat = trackMat(
@@ -936,18 +998,24 @@ export function createVolvoDashboard(options: VolvoDashboardOptions = {}): Volvo
       metalness: 0.04,
     }),
   );
-  const aPillarBeigeMat = trackMat(
+  // Light-grey woven fabric headliner & pillar trim (2008 V70 "quartz" interior), softly shaded.
+  const headlinerMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xd8d2c2,
-      roughness: 0.86,
-      metalness: 0.02,
+      // Toned down: the cabin has no roof shadow, so a pure white fabric reads as a glaring slab.
+      color: 0x8a8884,
+      map: createHeadlinerFabricTexture(textures),
+      envMapIntensity: 0.55,
+      roughness: 0.97,
+      metalness: 0.0,
     }),
   );
   const wheelRimMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x232528,
-      roughness: 0.65,
-      metalness: 0.12,
+      roughness: 0.6,
+      metalness: 0.08,
+      normalMap: rimGrainTex,
+      normalScale: leatherNormalScale,
     }),
   );
   const wheelHubMat = trackMat(
@@ -974,13 +1042,16 @@ export function createVolvoDashboard(options: VolvoDashboardOptions = {}): Volvo
       envMapIntensity: 1.1,
     }),
   );
+  // Lacquered walnut: satin wood base under a glossy clearcoat.
   const walnutMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
       map: createWalnutTexture(textures),
-      roughness: 0.16,
-      metalness: 0.08,
-      envMapIntensity: 1.2,
+      roughness: 0.42,
+      metalness: 0.0,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 1.1,
     }),
   );
   const darkRecessMat = trackMat(
@@ -1014,11 +1085,14 @@ export function createVolvoDashboard(options: VolvoDashboardOptions = {}): Volvo
       roughness: 0.25,
     }),
   );
+  // Radio/climate/switch caps with a faint warm amber backlight bleeding through the legends.
   const buttonMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x35393f,
-      roughness: 0.55,
+      roughness: 0.5,
       metalness: 0.2,
+      emissive: 0xff9a48,
+      emissiveIntensity: 0.05,
     }),
   );
   const radioLcdTex = createRadioLcdTexture(textures);
@@ -1028,16 +1102,16 @@ export function createVolvoDashboard(options: VolvoDashboardOptions = {}): Volvo
       map: radioLcdTex,
       emissive: 0x4ca870,
       emissiveMap: radioLcdTex,
-      emissiveIntensity: 0.32,
-      roughness: 0.35,
+      emissiveIntensity: 0.45,
+      roughness: 0.3,
     }),
   );
   const climateDiagramMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: createClimateDiagramTexture(textures),
-      emissive: 0x628070,
-      emissiveIntensity: 0.16,
+      emissive: 0xffb070,
+      emissiveIntensity: 0.12,
       roughness: 0.45,
     }),
   );
@@ -1102,11 +1176,11 @@ export function createVolvoDashboard(options: VolvoDashboardOptions = {}): Volvo
 
   const group = new THREE.Group();
 
-  // ---- 1. Beige/cream A-pillars & top rearview mirror ----
+  // ---- 1. Fabric-wrapped A-pillars & top rearview mirror ----
   const aPillarGeo = trackGeo(new THREE.BoxGeometry(0.088, 0.86, 0.095));
   const gasketGeo = trackGeo(new THREE.BoxGeometry(0.024, 0.86, 0.04));
   for (const side of [-1, 1]) {
-    const aPillar = new THREE.Mesh(aPillarGeo, aPillarBeigeMat);
+    const aPillar = new THREE.Mesh(aPillarGeo, headlinerMat);
     aPillar.position.set(side * 0.89, 1.24, -0.57);
     aPillar.rotation.x = 0.46;
     aPillar.rotation.z = side * 0.16;
@@ -1120,7 +1194,7 @@ export function createVolvoDashboard(options: VolvoDashboardOptions = {}): Volvo
   }
 
   // Upper windshield headliner bar (high enough to never block the sky or road).
-  const headerBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.74, 0.07, 0.13)), aPillarBeigeMat);
+  const headerBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.74, 0.07, 0.13)), headlinerMat);
   headerBar.position.set(0, 1.59, -0.38);
   group.add(headerBar);
 
@@ -1407,6 +1481,30 @@ export function createVolvoDashboard(options: VolvoDashboardOptions = {}): Volvo
   brakeDot.position.set(0, -0.036, 0.004);
   clusterGroup.add(brakeDot);
 
+  // Subtle glass covers over the twin dials: additive blending adds only the sky/cabin reflection
+  // and specular glint, so the needles and markings underneath are never dimmed or hidden.
+  const gaugeGlassMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x000000,
+      roughness: 0.04,
+      metalness: 0.0,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      specularIntensity: 1.0,
+      envMapIntensity: 2.2,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  const gaugeGlassGeo = trackGeo(new THREE.CircleGeometry(dialRadius + 0.002, 36));
+  for (const gx of [-dialOffsetX, dialOffsetX]) {
+    const gaugeGlass = new THREE.Mesh(gaugeGlassGeo, gaugeGlassMat);
+    gaugeGlass.position.set(gx, 0, 0.0125);
+    gaugeGlass.renderOrder = 2;
+    clusterGroup.add(gaugeGlass);
+  }
+
   // ---- 6. Volvo 3-spoke steering wheel ----
   const steeringMount = new THREE.Group();
   steeringMount.position.set(DRIVER_SEAT_OFFSET_X, 0.878, -0.44);
@@ -1516,7 +1614,7 @@ export function createVolvoDashboard(options: VolvoDashboardOptions = {}): Volvo
     darkRecessMat,
     buttonMat,
     switchDotMat,
-    aPillarBeigeMat,
+    headlinerMat,
     speakerGrilleMat,
     bodyPaintMaterial,
     mirrorGlassMat,

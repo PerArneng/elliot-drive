@@ -3,6 +3,7 @@ import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js"
 import { DRIVER_SEAT_OFFSET_X } from "../../core/camera";
 import { terrainOrientation } from "../../core/terrain";
 import type { DriveSnapshot } from "../../types/drive";
+import { createContactShadowMaterial, createContactShadowTexture } from "./textures";
 import { createVolvoDashboard } from "./volvo-dashboard";
 
 export interface CarMeshRig {
@@ -18,7 +19,40 @@ export interface CarMeshOptions {
 export const VOLVO_V70_MODEL_URL = "/models/volvo_v70.glb";
 export const VOLVO_V70_TARGET_LENGTH_M = 4.75;
 
-const VOLVO_DEFAULT_PAINT_COLOR = 0x111317;
+const VOLVO_DEFAULT_PAINT_COLOR = 0x0e1014;
+const CONTACT_SHADOW_WIDTH_M = 2.3;
+const CONTACT_SHADOW_LENGTH_M = 5.4;
+
+/** Deep wet-look black metallic paint: flaked metallic base coat under a glossy clear lacquer. */
+function createVolvoPaintMaterial(name = "volvo_paint"): THREE.MeshPhysicalMaterial {
+  const mat = new THREE.MeshPhysicalMaterial({
+    name,
+    color: VOLVO_DEFAULT_PAINT_COLOR,
+    metalness: 0.6,
+    roughness: 0.3,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 1.35,
+  });
+  return mat;
+}
+
+/** Darkly tinted automotive glass with crisp specular reflections. */
+function createVolvoGlassMaterial(name: string, opacity: number): THREE.MeshPhysicalMaterial {
+  return new THREE.MeshPhysicalMaterial({
+    name,
+    color: 0x0b1218,
+    metalness: 0.0,
+    // No clearcoat lobe and a lowered specular level: otherwise the direct-sun glint is so bright that
+    // bloom smears it into a large white blob across the tailgate glass.
+    roughness: 0.05,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    specularIntensity: 0.45,
+    envMapIntensity: 1.6,
+  });
+}
 const MAX_ROAD_WHEEL_STEER_RAD = 0.75;
 
 const WHEEL_NODE_PATTERN = /^wheel_lfchild\d*$/;
@@ -220,51 +254,84 @@ function extractLightOverlaySpecs(gltf: GLTF, root: THREE.Object3D): LightOverla
 function tuneVolvoMaterials(root: THREE.Object3D): THREE.Color | null {
   let detectedPaintColor: THREE.Color | null = null;
   const visited = new Set<THREE.Material>();
+  // Original GLB material -> upgraded physical replacement (paint & glass).
+  const replacements = new Map<THREE.Material, THREE.Material>();
+
+  const upgrade = (mat: THREE.MeshStandardMaterial): THREE.Material | null => {
+    const name = mat.name.toLowerCase();
+    if (name.includes("smallspecmap")) {
+      // Deep glossy metallic black Volvo V70 body paint with clearcoat lacquer.
+      const paint = createVolvoPaintMaterial(mat.name);
+      paint.map = mat.map;
+      paint.normalMap = mat.normalMap;
+      paint.aoMap = mat.aoMap;
+      detectedPaintColor = paint.color.clone();
+      return paint;
+    }
+    if (mat.transparent && (name.includes("windows") || name.includes("og_glass"))) {
+      return createVolvoGlassMaterial(mat.name, name.includes("windows") ? 0.62 : 0.32);
+    }
+    return null;
+  };
 
   root.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) {
       return;
     }
-    const matList = Array.isArray(obj.material) ? obj.material : [obj.material];
     const hasTransparent = isMaterialTransparent(obj.material);
     obj.castShadow = !hasTransparent;
     obj.receiveShadow = true;
 
-    for (const mat of matList) {
-      if (!(mat instanceof THREE.MeshStandardMaterial) || visited.has(mat)) {
-        continue;
+    const matList: THREE.Material[] = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const nextList = matList.map((mat) => {
+      const existing = replacements.get(mat);
+      if (existing) {
+        return existing;
       }
-      visited.add(mat);
-      const name = mat.name.toLowerCase();
-
-      if (name.includes("smallspecmap")) {
-        // Deep glossy metallic black Volvo V70 body paint.
-        mat.color.setHex(VOLVO_DEFAULT_PAINT_COLOR);
-        mat.metalness = 0.72;
-        mat.roughness = 0.16;
-        mat.envMapIntensity = 1.45;
-        detectedPaintColor = mat.color.clone();
-      } else if (name.includes("og_rim")) {
-        mat.metalness = 0.78;
-        mat.roughness = 0.28;
-        mat.envMapIntensity = 1.3;
-      } else if (name.includes("detail2")) {
-        mat.metalness = 0.8;
-        mat.roughness = 0.22;
-        mat.envMapIntensity = 1.25;
-      } else if (name.includes("windows") || name.includes("og_glass")) {
-        mat.roughness = 0.08;
-        mat.metalness = 0.15;
-        mat.envMapIntensity = 1.35;
-        if (mat.transparent) {
-          mat.depthWrite = false;
+      if (!(mat instanceof THREE.MeshStandardMaterial)) {
+        return mat;
+      }
+      if (!visited.has(mat)) {
+        visited.add(mat);
+        const upgraded = upgrade(mat);
+        if (upgraded) {
+          replacements.set(mat, upgraded);
+          return upgraded;
         }
-      } else if (name.includes("tyrewallblack")) {
-        mat.roughness = 0.92;
-        mat.metalness = 0.04;
+        const name = mat.name.toLowerCase();
+        if (name.includes("og_rim")) {
+          // Polished alloy rims.
+          mat.color.setHex(0xb8bec6);
+          mat.metalness = 0.9;
+          mat.roughness = 0.22;
+          mat.envMapIntensity = 1.4;
+        } else if (name.includes("detail2")) {
+          // Bright chrome trim strips.
+          mat.metalness = 0.95;
+          mat.roughness = 0.12;
+          mat.envMapIntensity = 1.4;
+        } else if (name.includes("og_glass")) {
+          // Opaque dark glass-like trim (headlamp internals, pillar blackout).
+          mat.roughness = 0.12;
+          mat.metalness = 0.3;
+          mat.envMapIntensity = 1.3;
+        } else if (name.includes("tyrewallblack")) {
+          mat.roughness = 0.92;
+          mat.metalness = 0.0;
+        } else if (name.includes("og_brakes")) {
+          mat.color.setHex(0x2a2c30);
+          mat.metalness = 0.6;
+          mat.roughness = 0.45;
+        }
       }
-    }
+      return mat;
+    });
+    obj.material = Array.isArray(obj.material) ? nextList : (nextList[0] ?? obj.material);
   });
+
+  for (const old of replacements.keys()) {
+    old.dispose();
+  }
 
   return detectedPaintColor;
 }
@@ -448,22 +515,8 @@ export function createCarMesh(options: CarMeshOptions = {}): CarMeshRig {
   };
 
   // Materials — deep glossy metallic black Volvo V70 palette matching the GLB.
-  const bodyPaint = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: VOLVO_DEFAULT_PAINT_COLOR,
-      roughness: 0.16,
-      metalness: 0.72,
-      envMapIntensity: 1.45,
-    }),
-  );
-  const cockpitHoodPaint = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: VOLVO_DEFAULT_PAINT_COLOR,
-      roughness: 0.18,
-      metalness: 0.72,
-      envMapIntensity: 1.45,
-    }),
-  );
+  const bodyPaint = trackMat(createVolvoPaintMaterial("volvo_body_paint"));
+  const cockpitHoodPaint = trackMat(createVolvoPaintMaterial("volvo_hood_paint"));
   const darkTrim = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x20242c,
@@ -481,20 +534,13 @@ export function createCarMesh(options: CarMeshOptions = {}): CarMeshRig {
   const chromeMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xd8dee6,
-      roughness: 0.18,
-      metalness: 0.85,
+      roughness: 0.14,
+      metalness: 0.95,
+      envMapIntensity: 1.3,
     }),
   );
-  const glassMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x99c8e8,
-      roughness: 0.08,
-      metalness: 0.2,
-      transparent: true,
-      opacity: 0.28,
-      side: THREE.DoubleSide,
-    }),
-  );
+  const glassMat = trackMat(createVolvoGlassMaterial("volvo_fallback_glass", 0.45));
+  glassMat.side = THREE.DoubleSide;
   const tireMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x1e2024,
@@ -537,6 +583,20 @@ export function createCarMesh(options: CarMeshOptions = {}): CarMeshRig {
 
   const group = new THREE.Group();
   group.rotation.order = "YXZ";
+
+  // ---- Soft ground contact / ambient-occlusion shadow so the car sits firmly on the asphalt ----
+  const contactShadowTex = createContactShadowTexture();
+  const contactShadowMat = trackMat(createContactShadowMaterial(contactShadowTex, 0.8));
+  const contactShadowGeo = trackGeo(
+    new THREE.PlaneGeometry(CONTACT_SHADOW_WIDTH_M, CONTACT_SHADOW_LENGTH_M),
+  );
+  contactShadowGeo.rotateX(-Math.PI / 2);
+  const contactShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+  contactShadow.position.set(0, 0.02, 0);
+  contactShadow.renderOrder = -1;
+  contactShadow.receiveShadow = false;
+  contactShadow.castShadow = false;
+  group.add(contactShadow);
 
   // ---- Volvo-matched hood & front fenders (shown in cockpit mode and fallback 3rd-person) ----
   const cockpitHoodGroup = new THREE.Group();
@@ -731,6 +791,7 @@ export function createCarMesh(options: CarMeshOptions = {}): CarMeshRig {
     fallbackExteriorGroup.visible = !isCockpit && !hasGlb;
     cockpitHoodGroup.visible = isCockpit || !hasGlb;
     volvoDashboard.group.visible = isCockpit || !hasGlb;
+    contactShadow.visible = !isCockpit;
 
     const roadSteer = clamp(steerRad, -MAX_ROAD_WHEEL_STEER_RAD, MAX_ROAD_WHEEL_STEER_RAD);
     const activeWheels = hasGlb ? glbWheels : fallbackWheels;
@@ -817,6 +878,7 @@ export function createCarMesh(options: CarMeshOptions = {}): CarMeshRig {
       for (const mat of materials) {
         mat.dispose();
       }
+      contactShadowTex.dispose();
     },
   };
 }
