@@ -26,14 +26,8 @@ describe("gamepad-input", () => {
     expect(driving.cameraToggle).toBe(false);
     expect(driving.horn).toBe(true);
 
-    // Camera toggle works on Triangle (3) or Start/Options (9) when paddles are not held.
-    expect(
-      mapGamepadInput({
-        connected: true,
-        axes: [0],
-        buttons: buttonsWithPressed([3]),
-      }).cameraToggle,
-    ).toBe(true);
+    // Camera toggle uses Start/Options (9) when paddles are not held; button 3 does not toggle
+    // (prevents Android Chrome T80 left-paddle aliasing onto button 3 from flipping camera even on release skew).
     expect(
       mapGamepadInput({
         connected: true,
@@ -41,13 +35,19 @@ describe("gamepad-input", () => {
         buttons: buttonsWithPressed([9]),
       }).cameraToggle,
     ).toBe(true);
+    expect(
+      mapGamepadInput({
+        connected: true,
+        axes: [0],
+        buttons: buttonsWithPressed([3]),
+      }).cameraToggle,
+    ).toBe(false);
 
-    // Suppress camera toggle when left paddle (4) or right paddle (5) is held
-    // (prevents Android Chrome T80 left-paddle aliasing onto button 3 from flipping camera).
+    // Suppress camera toggle when left paddle (4) or right paddle (5) is held.
     const aliasedBrake = mapGamepadInput({
       connected: true,
       axes: [0],
-      buttons: buttonsWithPressed([3, 4]),
+      buttons: buttonsWithPressed([9, 4]),
     });
     expect(aliasedBrake.brakeReverse).toBe(true);
     expect(aliasedBrake.cameraToggle).toBe(false);
