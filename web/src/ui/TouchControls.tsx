@@ -344,14 +344,16 @@ export function TouchControls({
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              strokeWidth="2"
+              strokeWidth="1.9"
               strokeLinecap="round"
               strokeLinejoin="round"
               aria-hidden="true"
             >
-              <path d="M3 11v2a1 1 0 0 0 1 1h2l6 4V6L6 10H4a1 1 0 0 0-1 1z" />
-              <path d="M16 9a4 4 0 0 1 0 6" />
-              <path d="M19 6.5a8 8 0 0 1 0 11" />
+              {/* Classic car horn: squeeze bulb + brass tube + flared bell */}
+              <ellipse cx="4.5" cy="13" rx="2.7" ry="2.2" fill="currentColor" fillOpacity="0.22" />
+              <path d="M7.2 13h3.2c2.8 0 5.6-1.4 8.6-4.2v8.4c-3-2.8-5.8-4.2-8.6-4.2" />
+              <ellipse cx="19.3" cy="13" rx="1.2" ry="4.2" />
+              <path d="M9.4 13c0 2.3 1.4 3.6 3.1 3.6 1.2 0 2.1-.6 2.5-1.5" />
             </svg>
           </button>
 

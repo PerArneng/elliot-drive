@@ -31,6 +31,25 @@ export function App() {
   const [connecting, setConnecting] = useState(false);
   const [muted, setMuted] = useState(() => audio?.isMuted() ?? false);
   const [touchVisible, setTouchVisible] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(() =>
+    typeof document !== "undefined" ? document.fullscreenElement !== null : false,
+  );
+  const canFullscreen =
+    typeof document !== "undefined" &&
+    typeof document.documentElement?.requestFullscreen === "function";
+
+  useEffect(() => {
+    if (typeof document === "undefined") {
+      return;
+    }
+    const handleFullscreenChange = (): void => {
+      setIsFullscreen(document.fullscreenElement !== null);
+    };
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+    };
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -105,6 +124,22 @@ export function App() {
       setMuted(nextMuted);
     },
     [audio, muted],
+  );
+
+  const handleToggleFullscreen = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.currentTarget.blur();
+      audio?.unlock();
+      if (typeof document === "undefined") {
+        return;
+      }
+      if (document.fullscreenElement !== null) {
+        void document.exitFullscreen?.().catch(() => undefined);
+      } else {
+        void document.documentElement?.requestFullscreen?.().catch(() => undefined);
+      }
+    },
+    [audio],
   );
 
   const handleConnectWheel = useCallback(() => {
@@ -210,6 +245,50 @@ export function App() {
               </svg>
             )}
           </button>
+          {canFullscreen && (
+            <button
+              type="button"
+              className="hud-pill hud-button hud-audio-button"
+              onClick={handleToggleFullscreen}
+              aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+              aria-pressed={isFullscreen}
+              title={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+            >
+              {isFullscreen ? (
+                <svg
+                  className="hud-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M8 3v3a2 2 0 0 1-2 2H3" />
+                  <path d="M21 8h-3a2 2 0 0 1-2-2V3" />
+                  <path d="M3 16h3a2 2 0 0 1 2 2v3" />
+                  <path d="M16 21v-3a2 2 0 0 1 2-2h3" />
+                </svg>
+              ) : (
+                <svg
+                  className="hud-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+                  <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
+                  <path d="M3 16v3a2 2 0 0 0 2 2h3" />
+                  <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+                </svg>
+              )}
+            </button>
+          )}
         </div>
 
         <div className="hud-corner hud-top-right">
