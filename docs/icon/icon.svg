@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Elliot Drive</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#222631"/>
+      <stop offset="100%" stop-color="#11141B"/>
+    </linearGradient>
+  </defs>
+
+  <!-- App-icon tile -->
+  <rect x="16" y="16" width="480" height="480" rx="104" fill="url(#bg)"/>
+
+  <!-- Three steering wheel spokes -->
+  <path
+    d="M 116 268 L 256 256 L 396 268 M 256 256 L 256 396"
+    fill="none"
+    stroke="#F4F6FA"
+    stroke-width="32"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Outer steering wheel rim -->
+  <circle
+    cx="256"
+    cy="256"
+    r="144"
+    fill="none"
+    stroke="#F4F6FA"
+    stroke-width="36"
+  />
+
+  <!-- 12 o'clock racing center marker -->
+  <path
+    d="M 226.1 115.1 A 144 144 0 0 1 285.9 115.1"
+    fill="none"
+    stroke="#EF233C"
+    stroke-width="38"
+    stroke-linecap="butt"
+  />
+
+  <!-- Center hub -->
+  <circle cx="256" cy="256" r="46" fill="#F4F6FA"/>
+  <circle cx="256" cy="256" r="24" fill="#EF233C"/>
+</svg>
