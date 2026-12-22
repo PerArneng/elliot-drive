@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg-glow" cx="50%" cy="44%" r="60%">
+      <stop offset="0%" stop-color="#1e2430" />
+      <stop offset="65%" stop-color="#14171d" />
+      <stop offset="100%" stop-color="#111317" />
+    </radialGradient>
+    <linearGradient id="rim-silver" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#f4f6fa" />
+      <stop offset="48%" stop-color="#cfd5df" />
+      <stop offset="100%" stop-color="#8b95a5" />
+    </linearGradient>
+    <linearGradient id="spoke-metal" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#dce2ec" />
+      <stop offset="100%" stop-color="#7c8798" />
+    </linearGradient>
+    <linearGradient id="hub-dark" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#2c323d" />
+      <stop offset="100%" stop-color="#171a20" />
+    </linearGradient>
+    <linearGradient id="swe-blue" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1987c9" />
+      <stop offset="100%" stop-color="#005b96" />
+    </linearGradient>
+    <linearGradient id="swe-yellow" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ffdc3d" />
+      <stop offset="100%" stop-color="#e5b000" />
+    </linearGradient>
+    <clipPath id="wheel-inner">
+      <circle cx="256" cy="256" r="158" />
+    </clipPath>
+    <clipPath id="hub-clip">
+      <circle cx="256" cy="256" r="46" />
+    </clipPath>
+  </defs>
+
+  <!-- Full-bleed dark theme background (clean for both any & maskable icons) -->
+  <rect width="512" height="512" fill="url(#bg-glow)" />
+
+  <!-- Subtle rev/horizon arc framing the wheel inside the maskable safe zone -->
+  <path
+    d="M 118 336 A 164 164 0 1 1 394 336"
+    fill="none"
+    stroke="#2a3444"
+    stroke-width="6"
+    stroke-linecap="round"
+  />
+  <path
+    d="M 118 336 A 164 164 0 0 1 206 101"
+    fill="none"
+    stroke="#006aa7"
+    stroke-width="6"
+    stroke-linecap="round"
+    opacity="0.7"
+  />
+  <path
+    d="M 218 97 A 164 164 0 0 1 294 97"
+    fill="none"
+    stroke="#fecc02"
+    stroke-width="6"
+    stroke-linecap="round"
+    opacity="0.9"
+  />
+
+  <!-- Soft shadow beneath wheel -->
+  <circle cx="256" cy="264" r="142" fill="none" stroke="#07080b" stroke-width="34" opacity="0.55" />
+
+  <!-- Three stylized steering wheel spokes (drawn behind rim edge) -->
+  <g clip-path="url(#wheel-inner)">
+    <!-- Left spoke -->
+    <path
+      d="M 122 230 L 218 242 L 218 272 L 122 276 Z"
+      fill="url(#spoke-metal)"
+    />
+    <path
+      d="M 122 238 L 214 246 L 214 266 L 122 269 Z"
+      fill="#252a33"
+      opacity="0.88"
+    />
+    <!-- Right spoke -->
+    <path
+      d="M 390 230 L 294 242 L 294 272 L 390 276 Z"
+      fill="url(#spoke-metal)"
+    />
+    <path
+      d="M 390 238 L 298 246 L 298 266 L 390 269 Z"
+      fill="#252a33"
+      opacity="0.88"
+    />
+    <!-- Bottom split sport spoke -->
+    <path
+      d="M 230 292 L 282 292 L 274 394 L 238 394 Z"
+      fill="url(#spoke-metal)"
+    />
+    <path
+      d="M 241 304 L 271 304 L 266 382 L 246 382 Z"
+      fill="#1b1f27"
+    />
+    <rect x="253" y="310" width="6" height="62" rx="3" fill="#006aa7" opacity="0.9" />
+  </g>
+
+  <!-- Main steering wheel rim -->
+  <circle cx="256" cy="256" r="134" fill="none" stroke="url(#rim-silver)" stroke-width="32" />
+  <!-- Subtle dark inner bevel on rim -->
+  <circle cx="256" cy="256" r="120" fill="none" stroke="#181c23" stroke-width="5" opacity="0.7" />
+  <!-- Subtle top sheen highlight -->
+  <path
+    d="M 164 166 A 129 129 0 0 1 348 166"
+    fill="none"
+    stroke="#ffffff"
+    stroke-width="3"
+    stroke-linecap="round"
+    opacity="0.35"
+  />
+
+  <!-- 12 o'clock Swedish racing center marker -->
+  <rect x="242" y="106" width="28" height="32" rx="4" fill="url(#swe-blue)" />
+  <rect x="251" y="106" width="10" height="32" fill="url(#swe-yellow)" />
+
+  <!-- Subtle horn pad & Swedish diagonal emblem -->
+  <circle cx="256" cy="256" r="54" fill="url(#rim-silver)" />
+  <circle cx="256" cy="256" r="46" fill="url(#hub-dark)" />
+  <g clip-path="url(#hub-clip)">
+    <!-- Diagonal Nordic slash -->
+    <polygon points="200,288 288,200 314,226 226,314" fill="url(#swe-blue)" opacity="0.95" />
+    <polygon points="212,300 300,212 310,222 222,310" fill="url(#swe-yellow)" />
+  </g>
+  <circle cx="256" cy="256" r="46" fill="none" stroke="#cfd5df" stroke-width="3" opacity="0.75" />
+</svg>

@@ -9,7 +9,8 @@
     "build:wasm": "cargo build -p elliot-wasm --target wasm32-unknown-unknown --release && mkdir -p public && cp ../target/wasm32-unknown-unknown/release/elliot_wasm.wasm public/elliot_wasm.wasm",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "deploy": "wrangler deploy"
   },
   "dependencies": {
     "react": "^19.0.0",
@@ -29,6 +30,7 @@
     "typescript": "^5.8.2",
     "typescript-eslint": "^8.26.1",
     "vite": "^6.2.1",
-    "vitest": "^3.0.8"
+    "vitest": "^3.0.8",
+    "wrangler": "^4.176.2"
   }
 }
