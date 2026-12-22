@@ -173,6 +173,57 @@ describe("engine-audio", () => {
     expect(Number.isFinite(recovered.params.filterCutoffHz)).toBe(true);
     expect(Number.isFinite(recovered.params.engineGain)).toBe(true);
     expect(Number.isFinite(recovered.params.roadGain)).toBe(true);
+    expect(Number.isFinite(recovered.params.grassGain)).toBe(true);
+    expect(Number.isFinite(recovered.params.grassCutoffHz)).toBe(true);
     expect(recovered.state.gearIndex).toBe(1);
+  });
+
+  it("emits zero grass noise on asphalt and scaled crunchy turf noise when moving on grass", () => {
+    const initial = createEngineAudioState();
+
+    // On outer ring road asphalt at speed.
+    const asphalt = stepEngineAudio(
+      initial,
+      makeSnapshot({ x: 65, z: 0, gear: "drive", speedMps: 14, throttle: 0.6 }),
+      0.016,
+    ).params;
+    expect(asphalt.grassGain).toBe(0);
+    expect(asphalt.grassCutoffHz).toBeGreaterThanOrEqual(240);
+    expect(asphalt.grassCutoffHz).toBeLessThanOrEqual(620);
+
+    // On commercial plaza parking lot asphalt at speed.
+    const plaza = stepEngineAudio(
+      initial,
+      makeSnapshot({ x: 85, z: 10, gear: "drive", speedMps: 8, throttle: 0.4 }),
+      0.016,
+    ).params;
+    expect(plaza.grassGain).toBe(0);
+
+    // Stopped on grass meadow.
+    const grassStopped = stepEngineAudio(
+      initial,
+      makeSnapshot({ x: 35, z: 35, gear: "stopped", speedMps: 0, throttle: 0 }),
+      0.016,
+    ).params;
+    expect(grassStopped.grassGain).toBe(0);
+
+    // Moving slowly vs quickly on grass meadow.
+    const grassSlow = stepEngineAudio(
+      initial,
+      makeSnapshot({ x: 35, z: 35, gear: "drive", speedMps: 4, throttle: 0.3 }),
+      0.016,
+    ).params;
+    const grassFast = stepEngineAudio(
+      initial,
+      makeSnapshot({ x: 35, z: 35, gear: "drive", speedMps: 18, throttle: 0.8 }),
+      0.016,
+    ).params;
+
+    expect(grassSlow.grassGain).toBeGreaterThanOrEqual(0.04);
+    expect(grassSlow.grassGain).toBeLessThanOrEqual(0.28);
+    expect(grassFast.grassGain).toBeGreaterThan(grassSlow.grassGain);
+    expect(grassFast.grassGain).toBeLessThanOrEqual(0.28);
+    expect(grassFast.grassCutoffHz).toBeGreaterThan(grassSlow.grassCutoffHz);
+    expect(grassFast.grassCutoffHz).toBeLessThanOrEqual(620);
   });
 });

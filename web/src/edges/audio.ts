@@ -8,9 +8,15 @@ import {
 import type { DriveSnapshot, TrafficVehicleKind } from "../types/drive";
 
 const SMOOTH_TIME_CONSTANT_SECS = 0.04;
+const GRASS_SMOOTH_TIME_CONSTANT_SECS = 0.06;
 const MUTE_TIME_CONSTANT_SECS = 0.03;
 const ROAD_FILTER_CUTOFF_HZ = 170;
+const GRASS_BANDPASS_DEFAULT_HZ = 360;
+const GRASS_BANDPASS_Q = 1.1;
+const GRASS_LOWPASS_HZ = 160;
+const GRASS_LOWPASS_Q = 0.85;
 const NOISE_BUFFER_SECS = 2;
+const GRASS_NOISE_BUFFER_SECS = 2.5;
 
 const PLAYER_HORN_GAIN = 0.24;
 const PLAYER_HORN_ATTACK_TC_SECS = 0.007;
@@ -114,6 +120,43 @@ function createRoadNoiseBuffer(ctx: AudioContext): AudioBuffer {
   return buffer;
 }
 
+function createGrassNoiseBuffer(ctx: AudioContext): AudioBuffer {
+  const sampleRate = ctx.sampleRate;
+  const length = Math.max(1, Math.floor(sampleRate * GRASS_NOISE_BUFFER_SECS));
+  const buffer = ctx.createBuffer(1, length, sampleRate);
+  const channel = buffer.getChannelData(0);
+
+  // Textured turf buffer: crunchy brushed grit + soft earth clump thuds.
+  let lp = 0;
+  let thudEnv = 0;
+  let thudPhase = 0;
+  let samplesUntilThud = Math.floor(sampleRate * 0.09);
+
+  for (let i = 0; i < length; i++) {
+    const white = Math.random() * 2 - 1;
+    // Slightly integrated noise gives a warm soil/grass body without harsh hiss.
+    lp = (lp + 0.32 * white) / 1.32;
+    const grit = white * 0.35 + lp * 1.15;
+
+    samplesUntilThud -= 1;
+    if (samplesUntilThud <= 0) {
+      thudEnv = 0.65 + Math.random() * 0.35;
+      thudPhase = 0;
+      samplesUntilThud = Math.floor(sampleRate * (0.07 + Math.random() * 0.16));
+    }
+
+    let thud = 0;
+    if (thudEnv > 0.004) {
+      thud = Math.sin(thudPhase) * thudEnv * 0.7;
+      thudPhase += (2 * Math.PI * 58) / sampleRate;
+      thudEnv *= 0.9985;
+    }
+
+    channel[i] = Math.max(-0.95, Math.min(0.95, grit + thud));
+  }
+  return buffer;
+}
+
 interface AudioGraph {
   readonly ctx: AudioContext;
   readonly subOsc: OscillatorNode;
@@ -124,6 +167,10 @@ interface AudioGraph {
   readonly engineGain: GainNode;
   readonly roadSource: AudioBufferSourceNode;
   readonly roadGain: GainNode;
+  readonly grassSource: AudioBufferSourceNode;
+  readonly grassBandpass: BiquadFilterNode;
+  readonly grassLowpass: BiquadFilterNode;
+  readonly grassGain: GainNode;
   readonly playerHornOscs: readonly OscillatorNode[];
   readonly playerHornGain: GainNode;
   readonly outputGain: GainNode;
@@ -187,6 +234,8 @@ export class WebAudioEngineSound implements EngineAudio {
     const cutoff = initial?.filterCutoffHz ?? 150;
     const engineGainValue = initial?.engineGain ?? 0.14;
     const roadGainValue = initial?.roadGain ?? 0;
+    const grassGainValue = initial?.grassGain ?? 0;
+    const grassCutoffValue = initial?.grassCutoffHz ?? GRASS_BANDPASS_DEFAULT_HZ;
 
     // Sub-bass triangle + main sawtooth + warm inline-5 harmonic triangle.
     const subOsc = ctx.createOscillator();
@@ -240,6 +289,30 @@ export class WebAudioEngineSound implements EngineAudio {
 
     const roadGain = ctx.createGain();
     roadGain.gain.value = roadGainValue;
+
+    // Dedicated grass/turf driving layer: resonant bandpass crunch + soft earth lowpass thuds.
+    const grassSource = ctx.createBufferSource();
+    grassSource.buffer = createGrassNoiseBuffer(ctx);
+    grassSource.loop = true;
+
+    const grassBandpass = ctx.createBiquadFilter();
+    grassBandpass.type = "bandpass";
+    grassBandpass.frequency.value = grassCutoffValue;
+    grassBandpass.Q.value = GRASS_BANDPASS_Q;
+
+    const grassBandpassMix = ctx.createGain();
+    grassBandpassMix.gain.value = 0.85;
+
+    const grassLowpass = ctx.createBiquadFilter();
+    grassLowpass.type = "lowpass";
+    grassLowpass.frequency.value = GRASS_LOWPASS_HZ;
+    grassLowpass.Q.value = GRASS_LOWPASS_Q;
+
+    const grassLowpassMix = ctx.createGain();
+    grassLowpassMix.gain.value = 0.75;
+
+    const grassGain = ctx.createGain();
+    grassGain.gain.value = grassGainValue;
 
     const outputGain = ctx.createGain();
     outputGain.gain.value = this.muted ? 0 : 1;
@@ -301,6 +374,14 @@ export class WebAudioEngineSound implements EngineAudio {
     roadFilter.connect(roadGain);
     roadGain.connect(outputGain);
 
+    grassSource.connect(grassBandpass);
+    grassBandpass.connect(grassBandpassMix);
+    grassBandpassMix.connect(grassGain);
+    grassSource.connect(grassLowpass);
+    grassLowpass.connect(grassLowpassMix);
+    grassLowpassMix.connect(grassGain);
+    grassGain.connect(outputGain);
+
     hornLowSaw.connect(hornSawMix);
     hornHighSaw.connect(hornSawMix);
     hornLowTri.connect(hornTriMix);
@@ -318,6 +399,7 @@ export class WebAudioEngineSound implements EngineAudio {
     mainOsc.start();
     harmonicOsc.start();
     roadSource.start();
+    grassSource.start();
     hornLowSaw.start();
     hornLowTri.start();
     hornHighSaw.start();
@@ -333,6 +415,10 @@ export class WebAudioEngineSound implements EngineAudio {
       engineGain,
       roadSource,
       roadGain,
+      grassSource,
+      grassBandpass,
+      grassLowpass,
+      grassGain,
       playerHornOscs: [hornLowSaw, hornLowTri, hornHighSaw, hornHighTri],
       playerHornGain,
       outputGain,
@@ -379,8 +465,15 @@ export class WebAudioEngineSound implements EngineAudio {
 
     const now = graph.ctx.currentTime;
     const tc = SMOOTH_TIME_CONSTANT_SECS;
-    const { baseFreqHz, harmonicFreqHz, filterCutoffHz, engineGain, roadGain } =
-      result.params;
+    const {
+      baseFreqHz,
+      harmonicFreqHz,
+      filterCutoffHz,
+      engineGain,
+      roadGain,
+      grassGain,
+      grassCutoffHz,
+    } = result.params;
 
     graph.subOsc.frequency.setTargetAtTime(baseFreqHz * 0.5, now, tc);
     graph.mainOsc.frequency.setTargetAtTime(baseFreqHz, now, tc);
@@ -389,6 +482,18 @@ export class WebAudioEngineSound implements EngineAudio {
     graph.filter2.frequency.setTargetAtTime(filterCutoffHz, now, tc);
     graph.engineGain.gain.setTargetAtTime(engineGain, now, tc);
     graph.roadGain.gain.setTargetAtTime(roadGain, now, tc);
+
+    const speedRatio = Number.isFinite(snapshot.speedMps)
+      ? Math.min(1, Math.abs(snapshot.speedMps) / 20)
+      : 0;
+    graph.grassSource.playbackRate.setTargetAtTime(0.7 + speedRatio * 0.65, now, tc);
+    graph.grassBandpass.frequency.setTargetAtTime(grassCutoffHz, now, tc);
+    graph.grassLowpass.frequency.setTargetAtTime(
+      GRASS_LOWPASS_HZ + speedRatio * 40 - 15,
+      now,
+      tc,
+    );
+    graph.grassGain.gain.setTargetAtTime(grassGain, now, GRASS_SMOOTH_TIME_CONSTANT_SECS);
 
     const playerHonking = snapshot.playerHonking === true;
     if (playerHonking !== this.playerHornActive) {
@@ -539,6 +644,7 @@ export class WebAudioEngineSound implements EngineAudio {
       graph.mainOsc,
       graph.harmonicOsc,
       graph.roadSource,
+      graph.grassSource,
       ...graph.playerHornOscs,
     ]) {
       try {

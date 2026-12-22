@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRIVER_SEAT_OFFSET_X } from "../../core/camera";
-import { terrainOrientation } from "../../core/terrain";
+import { grassBumpOffset, terrainOrientation } from "../../core/terrain";
 import type { DriveSnapshot } from "../../types/drive";
 import { createContactShadowMaterial, createContactShadowTexture } from "./textures";
 import { createVolvoDashboard } from "./volvo-dashboard";
@@ -775,11 +775,18 @@ export function createCarMesh(options: CarMeshOptions = {}): CarMeshRig {
     const heading = finiteOrZero(snapshot.headingRad);
     const steerRad = finiteOrZero(snapshot.steeringAngleRad);
     const spinRad = finiteOrZero(snapshot.wheelSpinRad);
+    const speedMps = finiteOrZero(snapshot.speedMps);
     const brake = finiteOrZero(snapshot.brake);
 
     const orient = terrainOrientation(x, z, heading);
-    group.position.set(x, orient.y, z);
-    group.rotation.set(orient.pitchRad, -heading, orient.rollRad);
+    const bump = grassBumpOffset(x, z, speedMps, spinRad);
+    group.position.set(x, orient.y + bump.yOffset, z);
+    group.rotation.set(
+      orient.pitchRad + bump.pitchOffset,
+      -heading,
+      orient.rollRad + bump.rollOffset,
+    );
+    contactShadow.position.y = 0.02 - bump.yOffset;
 
     const isCockpit = snapshot.cameraMode === "cockpit";
     const hasGlb = glbRoot !== null;

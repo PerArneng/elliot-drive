@@ -6,6 +6,8 @@ import {
   LocalSimulationEngine,
   OBSTACLE_ARCH,
   OBSTACLE_HOUSE,
+  OBSTACLE_ICA_STORE,
+  OBSTACLE_MCDONALDS,
   OBSTACLE_ROUNDABOUT_ISLAND,
   OBSTACLE_TREE,
   ROUNDABOUT_ISLAND_RADIUS,
@@ -14,7 +16,7 @@ import {
 } from "./fallback-engine";
 
 describe("LocalSimulationEngine", () => {
-  it("spawns stopped on the ring boulevard in cockpit mode with 41 Swedish town obstacles", () => {
+  it("spawns stopped on the ring boulevard in cockpit mode with 42 Swedish town & plaza obstacles", () => {
     const engine = new LocalSimulationEngine();
     const snap = engine.snapshot();
     const world = engine.worldLayout();
@@ -30,16 +32,20 @@ describe("LocalSimulationEngine", () => {
     expect(world.worldRadius).toBe(130);
     expect(world.roadRadius).toBe(65);
     expect(world.roadWidth).toBe(14);
-    expect(world.obstacles).toHaveLength(41);
+    expect(world.obstacles).toHaveLength(42);
 
     const trees = world.obstacles.filter((o) => o.kind === OBSTACLE_TREE);
     const houses = world.obstacles.filter((o) => o.kind === OBSTACLE_HOUSE);
     const arches = world.obstacles.filter((o) => o.kind === OBSTACLE_ARCH);
     const islands = world.obstacles.filter((o) => o.kind === OBSTACLE_ROUNDABOUT_ISLAND);
-    expect(trees).toHaveLength(20);
-    expect(houses).toHaveLength(12);
-    expect(arches).toHaveLength(8);
+    const mcdonalds = world.obstacles.filter((o) => o.kind === OBSTACLE_MCDONALDS);
+    const icaStores = world.obstacles.filter((o) => o.kind === OBSTACLE_ICA_STORE);
+    expect(trees).toHaveLength(18);
+    expect(houses).toHaveLength(11);
+    expect(arches).toHaveLength(7);
     expect(islands).toHaveLength(1);
+    expect(mcdonalds).toHaveLength(2);
+    expect(icaStores).toHaveLength(3);
     expect(islands[0]).toEqual({
       x: 0,
       z: 0,
@@ -48,7 +54,7 @@ describe("LocalSimulationEngine", () => {
     });
   });
 
-  it("keeps all non-island obstacles clear of the ring road, avenues, roundabout, and boundary", () => {
+  it("keeps procedural obstacles clear of roads and plaza while placing solid building colliders inside boundary", () => {
     const world = defaultWorldLayout();
     const maxRadius = world.worldRadius - BOUNDARY_MARGIN;
 
@@ -57,6 +63,12 @@ describe("LocalSimulationEngine", () => {
         continue;
       }
       const dist = Math.hypot(obs.x, obs.z);
+      expect(dist + obs.radius).toBeLessThanOrEqual(maxRadius - 2.0);
+      if (obs.kind >= OBSTACLE_MCDONALDS) {
+        continue;
+      }
+      const inPlaza = obs.x >= 72 && obs.x <= 118 && obs.z >= -44 && obs.z <= 34;
+      expect(inPlaza).toBe(false);
       expect(Math.abs(dist - world.roadRadius)).toBeGreaterThan(11.0);
       const clearInner = dist + obs.radius <= world.roadRadius - 11.0;
       const clearOuter = dist - obs.radius >= world.roadRadius + 11.0;
@@ -64,7 +76,6 @@ describe("LocalSimulationEngine", () => {
       expect(Math.abs(obs.x)).toBeGreaterThan(10.0);
       expect(Math.abs(obs.z)).toBeGreaterThan(10.0);
       expect(dist).toBeGreaterThan(26.0);
-      expect(dist + obs.radius).toBeLessThanOrEqual(maxRadius - 2.0);
     }
   });
 
@@ -192,7 +203,7 @@ describe("LocalSimulationEngine", () => {
     const initial = engine.snapshot();
     expect(initial.playerHonking).toBe(false);
     expect(initial.trafficTimeSecs).toBeCloseTo(22.8, 5);
-    expect(initial.traffic).toHaveLength(12);
+    expect(initial.traffic).toHaveLength(21);
     expect(initial.trafficHonks).toEqual([]);
 
     const honkingZeroDt = engine.step({ ...NEUTRAL_DRIVE_INPUT, horn: true }, 0);
@@ -205,7 +216,7 @@ describe("LocalSimulationEngine", () => {
       snap = engine.step(NEUTRAL_DRIVE_INPUT, 1 / 60);
     }
     expect(snap.trafficTimeSecs).toBeCloseTo((22.8 + 121 / 60) % 25.0, 3);
-    expect(snap.traffic).toHaveLength(12);
+    expect(snap.traffic).toHaveLength(21);
   });
 
   it("resolves player collision with traffic and emits a honk event", () => {
@@ -246,6 +257,6 @@ describe("LocalSimulationEngine", () => {
     }
     expect(allHonks.length).toBeGreaterThan(0);
     expect(allHonks[0]?.kind).toBe("car");
-    expect(engine.snapshot().traffic).toHaveLength(12);
+    expect(engine.snapshot().traffic).toHaveLength(21);
   });
 });

@@ -3,6 +3,10 @@ import {
   INITIAL_CYCLE_TIME_SECS,
   INNER_LANE_RADIUS,
   OUTER_LANE_RADIUS,
+  PARKING_AISLE_X,
+  PARKING_EAST_ROW_X,
+  PARKING_STALL_COUNT_PER_ROW,
+  PARKING_WEST_ROW_X,
   ROUNDABOUT_LANE_RADIUS,
   SIGNAL_CYCLE_SECS,
   TRAFFIC_BLOCKED_HONK_DELAY_SECS,
@@ -13,7 +17,11 @@ import {
   TRAFFIC_STOP_LINE_OFFSET,
   TrafficSimulation,
   computeSignalState,
+  defaultParkedCarSeeds,
+  defaultShopperCarSeeds,
   defaultTrafficSeeds,
+  parkingStallPose,
+  parkingStallZ,
   type PlayerCollisionState,
 } from "./traffic";
 
@@ -82,13 +90,13 @@ describe("computeSignalState", () => {
 });
 
 describe("TrafficSimulation", () => {
-  it("spawns 12 Swedish right-hand traffic vehicles clear of player spawn", () => {
+  it("spawns 12 road/roundabout vehicles plus 6 parked and 3 shopping cars clear of player spawn", () => {
     const sim = new TrafficSimulation();
     expect(sim.cycleTimeSecs()).toBeCloseTo(INITIAL_CYCLE_TIME_SECS, 6);
 
     const fleet = sim.snapshot();
-    expect(fleet).toHaveLength(12);
-    expect(fleet.filter((v) => v.kind === "car")).toHaveLength(6);
+    expect(fleet).toHaveLength(21);
+    expect(fleet.filter((v) => v.kind === "car")).toHaveLength(15);
     expect(fleet.filter((v) => v.kind === "lorry")).toHaveLength(3);
     expect(fleet.filter((v) => v.kind === "bus")).toHaveLength(3);
 
@@ -97,10 +105,11 @@ describe("TrafficSimulation", () => {
       expect(Math.hypot(v.x - 65, v.z)).toBeGreaterThan(8.0);
     }
 
-    // Check right-hand traffic (högertrafik) directions:
+    // Check right-hand traffic (högertrafik) directions on the 12 road/roundabout seeds:
     // outer CCW lane (r = 68.5) moves tangent in increasing polar angle,
     // inner CW lane (r = 61.5) moves tangent in decreasing polar angle.
     const seeds = defaultTrafficSeeds();
+    expect(seeds).toHaveLength(12);
     for (const seed of seeds) {
       const snap = fleet.find((v) => v.id === seed.id);
       expect(snap).toBeDefined();
@@ -544,5 +553,270 @@ describe("TrafficSimulation", () => {
     const res = sim.step(1 / 60, nanPlayer);
     expect(res.collided).toBe(false);
     expect(sim.cycleTimeSecs()).toBeCloseTo(initialTime + 1 / 60, 6);
+  });
+});
+
+describe("ICA Servett parking lot traffic", () => {
+  it("clamps invalid stall indices and computes exact 30-car lot poses", () => {
+    expect(parkingStallZ(0)).toBeCloseTo(-11.7, 5);
+    expect(parkingStallZ(14)).toBeCloseTo(-11.7 + 14 * 2.6, 5);
+    expect(parkingStallZ(-5)).toBeCloseTo(-11.7, 5);
+    expect(parkingStallZ(99)).toBeCloseTo(-11.7 + (PARKING_STALL_COUNT_PER_ROW - 1) * 2.6, 5);
+    expect(parkingStallZ(Number.NaN)).toBeCloseTo(-11.7, 5);
+
+    expect(parkingStallPose("west", 3)).toEqual({
+      x: PARKING_WEST_ROW_X,
+      z: parkingStallZ(3),
+      headingRad: -Math.PI / 2,
+    });
+    expect(parkingStallPose("east", 7)).toEqual({
+      x: PARKING_EAST_ROW_X,
+      z: parkingStallZ(7),
+      headingRad: Math.PI / 2,
+    });
+    expect(parkingStallPose("west", 6, "east").headingRad).toBeCloseTo(Math.PI / 2, 6);
+  });
+
+  it("places 6 parked Nordic cars in valid distinct stalls and keeps them motionless", () => {
+    const parkedSeeds = defaultParkedCarSeeds();
+    const shopperSeeds = defaultShopperCarSeeds();
+    expect(parkedSeeds).toHaveLength(6);
+    expect(shopperSeeds).toHaveLength(3);
+
+    const occupied = new Set<string>();
+    for (const seed of parkedSeeds) {
+      expect(seed.id).toBeGreaterThanOrEqual(13);
+      expect(seed.id).toBeLessThanOrEqual(18);
+      expect(seed.stallIndex).toBeGreaterThanOrEqual(0);
+      expect(seed.stallIndex).toBeLessThan(PARKING_STALL_COUNT_PER_ROW);
+      const key = `${seed.row}:${seed.stallIndex}`;
+      expect(occupied.has(key)).toBe(false);
+      occupied.add(key);
+    }
+    for (const seed of shopperSeeds) {
+      expect(seed.id).toBeGreaterThanOrEqual(19);
+      expect(seed.id).toBeLessThanOrEqual(21);
+      expect(seed.parkDurationSecs).toBeGreaterThanOrEqual(8.0);
+      expect(seed.parkDurationSecs).toBeLessThanOrEqual(12.0);
+      const key = `${seed.row}:${seed.stallIndex}`;
+      expect(occupied.has(key)).toBe(false);
+      occupied.add(key);
+    }
+
+    const sim = new TrafficSimulation();
+    const initial = sim.snapshot();
+    const player = farPlayer();
+    for (let i = 0; i < 600; i += 1) {
+      sim.step(1 / 60, player);
+    }
+    const after = sim.snapshot();
+
+    for (const seed of parkedSeeds) {
+      const expected = parkingStallPose(seed.row, seed.stallIndex, seed.facing ?? seed.row);
+      const snap0 = initial.find((v) => v.id === seed.id)!;
+      const snap1 = after.find((v) => v.id === seed.id)!;
+      expect(snap0.kind).toBe("car");
+      expect(snap0.x).toBeCloseTo(expected.x, 5);
+      expect(snap0.z).toBeCloseTo(expected.z, 5);
+      expect(snap0.headingRad).toBeCloseTo(expected.headingRad, 5);
+      expect(snap0.speedMps).toBe(0);
+      expect(snap0.braking).toBe(false);
+
+      expect(snap1.x).toBeCloseTo(expected.x, 5);
+      expect(snap1.z).toBeCloseTo(expected.z, 5);
+      expect(snap1.headingRad).toBeCloseTo(expected.headingRad, 5);
+      expect(snap1.speedMps).toBe(0);
+      expect(snap1.braking).toBe(false);
+    }
+  });
+
+  it("drives a dynamic shopping car into its stall, parks ~8-12s, reverses out, and loops cleanly", () => {
+    const dt = 1 / 60;
+    const stallIndex = 7;
+    const parkDurationSecs = 9.0;
+    const expectedStall = parkingStallPose("east", stallIndex);
+    const sim = new TrafficSimulation({
+      vehicles: [],
+      parkedCars: defaultParkedCarSeeds(),
+      shoppers: [
+        {
+          id: 20,
+          colorIndex: 5,
+          row: "east",
+          stallIndex,
+          parkDurationSecs,
+          initialPhase: "approach",
+          initialProgress: 0.0,
+        },
+      ],
+    });
+
+    const player = farPlayer();
+    const parkedIds = defaultParkedCarSeeds().map((s) => s.id);
+    let reachedStallTime: number | null = null;
+    let leftStallTime: number | null = null;
+    let sawReverseWheelSpin = false;
+    let sawLoopReturn = false;
+    let prevWheelSpin = sim.snapshot().find((v) => v.id === 20)!.wheelSpinRad;
+    let elapsed = 0.0;
+
+    // Simulate 60 seconds: approach -> park -> stay ~9s -> reverse out -> apron loop -> approach again.
+    for (let i = 0; i < 3600; i += 1) {
+      elapsed += dt;
+      sim.step(dt, player);
+      const snapAll = sim.snapshot();
+      const shopper = snapAll.find((v) => v.id === 20)!;
+
+      // Never overlap any parked car in the other stalls.
+      for (const pid of parkedIds) {
+        const parked = snapAll.find((v) => v.id === pid)!;
+        expect(Math.hypot(shopper.x - parked.x, shopper.z - parked.z)).toBeGreaterThan(2.1);
+      }
+
+      const distToStall = Math.hypot(
+        shopper.x - expectedStall.x,
+        shopper.z - expectedStall.z,
+      );
+
+      if (reachedStallTime === null && distToStall < 0.08 && shopper.speedMps === 0) {
+        reachedStallTime = elapsed;
+        expect(shopper.braking).toBe(false);
+        expect(shopper.headingRad).toBeCloseTo(expectedStall.headingRad, 2);
+      } else if (reachedStallTime !== null && leftStallTime === null && distToStall > 0.25) {
+        leftStallTime = elapsed;
+      }
+
+      if (leftStallTime !== null && shopper.wheelSpinRad < prevWheelSpin - 1e-4) {
+        sawReverseWheelSpin = true;
+      }
+      if (leftStallTime !== null && shopper.x < 75.5 && shopper.z > 0 && shopper.z < 20) {
+        sawLoopReturn = true;
+      }
+
+      prevWheelSpin = shopper.wheelSpinRad;
+    }
+
+    expect(reachedStallTime).not.toBeNull();
+    expect(leftStallTime).not.toBeNull();
+    const actualStay = leftStallTime! - reachedStallTime!;
+    expect(actualStay).toBeGreaterThanOrEqual(parkDurationSecs - 0.15);
+    expect(actualStay).toBeLessThan(parkDurationSecs + 0.5);
+    expect(sawReverseWheelSpin).toBe(true);
+    expect(sawLoopReturn).toBe(true);
+  });
+
+  it("keeps all 3 default shopping cars clear of parked cars and road lanes over 60s", () => {
+    const dt = 1 / 60;
+    const sim = new TrafficSimulation();
+    const player = farPlayer();
+    const parkedIds = defaultParkedCarSeeds().map((s) => s.id);
+    const shopperIds = defaultShopperCarSeeds().map((s) => s.id);
+
+    for (let i = 0; i < 3600; i += 1) {
+      const res = sim.step(dt, player);
+      expect(res.collided).toBe(false);
+      const snap = sim.snapshot();
+      for (const sid of shopperIds) {
+        const shopper = snap.find((v) => v.id === sid)!;
+        expect(Number.isFinite(shopper.x)).toBe(true);
+        expect(Number.isFinite(shopper.z)).toBe(true);
+        expect(Number.isFinite(shopper.headingRad)).toBe(true);
+        expect(Number.isFinite(shopper.speedMps)).toBe(true);
+        // Never overlap any parked car.
+        for (const pid of parkedIds) {
+          const parked = snap.find((v) => v.id === pid)!;
+          expect(Math.hypot(shopper.x - parked.x, shopper.z - parked.z)).toBeGreaterThan(2.1);
+        }
+        // Stay clear of outer boulevard lane (r = 68.5) on the plaza apron.
+        expect(Math.hypot(shopper.x, shopper.z)).toBeGreaterThan(72.5);
+      }
+    }
+  });
+
+  it("stops a shopping car politely and honks once when the player blocks the central aisle", () => {
+    const dt = 1 / 60;
+    const sim = new TrafficSimulation({
+      vehicles: [],
+      parkedCars: [],
+      shoppers: [
+        {
+          id: 19,
+          colorIndex: 0,
+          row: "east",
+          stallIndex: 12,
+          parkDurationSecs: 10.0,
+          initialPhase: "approach",
+          initialProgress: 0.4,
+        },
+      ],
+    });
+
+    // Block the central driving aisle ahead of the approaching shopper.
+    const player: PlayerCollisionState = {
+      x: PARKING_AISLE_X,
+      z: 2.0,
+      headingRad: Math.PI / 2,
+      speedMps: 0.0,
+    };
+
+    const honks: number[] = [];
+    for (let i = 0; i < 600; i += 1) {
+      const res = sim.step(dt, player);
+      expect(res.collided).toBe(false);
+      for (const h of res.honks) {
+        honks.push(h.id);
+      }
+    }
+
+    expect(honks).toEqual([19]);
+    const stopped = sim.snapshot()[0]!;
+    expect(stopped.speedMps).toBeCloseTo(0.0, 2);
+    expect(stopped.x).toBeCloseTo(PARKING_AISLE_X, 1);
+    expect(stopped.z).toBeLessThan(player.z - 4.0);
+  });
+
+  it("separates cleanly and emits a honk when bumping a parked car, keeping it parked", () => {
+    const dt = 1 / 60;
+    const seed = defaultParkedCarSeeds()[0]!; // west stall 1 (x=79.0, z=-9.1, heading=-PI/2)
+    const expected = parkingStallPose(seed.row, seed.stallIndex, seed.facing ?? seed.row);
+    const sim = new TrafficSimulation({
+      vehicles: [],
+      parkedCars: [seed],
+      shoppers: [],
+    });
+
+    // Drive player East into the rear/side of the parked car.
+    const player: PlayerCollisionState = {
+      x: expected.x + 3.6, // overlaps rear bumper (2.2 + 2.35 = 4.55)
+      z: expected.z,
+      headingRad: -Math.PI / 2,
+      speedMps: 6.0,
+    };
+
+    const hit = sim.step(dt, player);
+    expect(hit.collided).toBe(true);
+    expect(hit.honks).toEqual([{ id: seed.id, kind: "car" }]);
+    expect(player.x).toBeGreaterThan(expected.x + 4.5);
+    expect(player.speedMps).toBeLessThan(0.0);
+
+    const bumped = sim.snapshot()[0]!;
+    expect(bumped.x).toBeCloseTo(expected.x, 5);
+    expect(bumped.z).toBeCloseTo(expected.z, 5);
+    expect(bumped.speedMps).toBe(0.0);
+    expect(bumped.honking).toBe(true);
+    expect(bumped.braking).toBe(true);
+
+    // Wait past pause/cooldown; parked car stays in stall with brake & honk lights off.
+    player.x = 200;
+    player.z = 200;
+    for (let i = 0; i < Math.ceil((TRAFFIC_PAUSE_DURATION_SECS + 1.0) / dt); i += 1) {
+      sim.step(dt, player);
+    }
+    const calm = sim.snapshot()[0]!;
+    expect(calm.x).toBeCloseTo(expected.x, 5);
+    expect(calm.z).toBeCloseTo(expected.z, 5);
+    expect(calm.speedMps).toBe(0.0);
+    expect(calm.honking).toBe(false);
+    expect(calm.braking).toBe(false);
   });
 });

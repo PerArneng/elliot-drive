@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { INITIAL_DRIVE_SNAPSHOT, type DriveSnapshot } from "../types/drive";
-import { terrainHeight, terrainOrientation } from "./terrain";
+import { grassBumpOffset, terrainHeight, terrainOrientation } from "./terrain";
 import {
   COCKPIT_BASE_FOV_DEG,
   COCKPIT_EYE_BACK_M,
@@ -131,6 +131,35 @@ describe("computeCameraTarget", () => {
     const stopped = computeCameraTarget(makeSnapshot({ speedMps: 0, cameraMode: "third-person" }));
     const fast = computeCameraTarget(makeSnapshot({ speedMps: 100, cameraMode: "third-person" }));
     expect(fast.fovDeg).toBeCloseTo(stopped.fovDeg + MAX_DYNAMIC_FOV_BOOST_DEG);
+  });
+
+  it("applies bumpy grass suspension jounce in both cockpit and third-person views", () => {
+    const x = 36.0;
+    const z = 34.0;
+    const heading = 0.25;
+    const speedMps = 12;
+    const wheelSpinRad = 4.2;
+
+    const bump = grassBumpOffset(x, z, speedMps, wheelSpinRad);
+    expect(Math.abs(bump.yOffset)).toBeGreaterThan(0.005);
+
+    const cockpitStill = computeCameraTarget(
+      makeSnapshot({ x, z, headingRad: heading, speedMps: 0, wheelSpinRad, cameraMode: "cockpit" }),
+    );
+    const cockpitMoving = computeCameraTarget(
+      makeSnapshot({ x, z, headingRad: heading, speedMps, wheelSpinRad, cameraMode: "cockpit" }),
+    );
+    expect(cockpitMoving.position.y).not.toBeCloseTo(cockpitStill.position.y, 4);
+    expect(cockpitMoving.up.x).not.toBeCloseTo(cockpitStill.up.x, 4);
+
+    const chaseStill = computeCameraTarget(
+      makeSnapshot({ x, z, headingRad: heading, speedMps: 0, wheelSpinRad, cameraMode: "third-person" }),
+    );
+    const chaseMoving = computeCameraTarget(
+      makeSnapshot({ x, z, headingRad: heading, speedMps, wheelSpinRad, cameraMode: "third-person" }),
+    );
+    expect(chaseMoving.position.y).not.toBeCloseTo(chaseStill.position.y, 4);
+    expect(chaseMoving.lookAt.y).not.toBeCloseTo(chaseStill.lookAt.y, 4);
   });
 });
 

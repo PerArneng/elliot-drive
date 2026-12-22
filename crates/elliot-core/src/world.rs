@@ -10,9 +10,19 @@ pub const OBSTACLE_HOUSE: u32 = 2;
 pub const OBSTACLE_ARCH: u32 = 3;
 /// Obstacle kind: solid central roundabout island.
 pub const OBSTACLE_ROUNDABOUT_ISLAND: u32 = 4;
+/// Obstacle kind: solid McDonald's drive-through restaurant building collider.
+pub const OBSTACLE_MCDONALDS: u32 = 5;
+/// Obstacle kind: solid ICA Servett grocery store building collider.
+pub const OBSTACLE_ICA_STORE: u32 = 6;
 
 /// Radius of the solid central roundabout island in meters.
 pub const ROUNDABOUT_ISLAND_RADIUS: f32 = 9.5;
+
+/// Commercial plaza exclusion bounds (NE quadrant: McDonald's, ICA Servett, 30-car lot).
+const PLAZA_MIN_X: f32 = 72.0;
+const PLAZA_MAX_X: f32 = 118.0;
+const PLAZA_MIN_Z: f32 = -44.0;
+const PLAZA_MAX_Z: f32 = 34.0;
 
 /// Default outer world radius in meters.
 pub const DEFAULT_WORLD_RADIUS: f32 = 130.0;
@@ -42,11 +52,14 @@ pub struct CollisionResult {
 ///   island collider (`radius = 9.5m`, `kind = 4`) surrounded by roadway out to `22m`.
 /// - Four straight avenues connect the roundabout to the outer ring boulevard along
 ///   the X and Z axes (`width = 12m`).
-/// - Every non-island obstacle stays safely clear of the outer ring road
+/// - Every non-island procedural obstacle stays safely clear of the outer ring road
 ///   (`|r - 65| > 11`), the N/S/E/W avenues (`|x| > 10` and `|z| > 10`), the
-///   central roundabout roadway (`r > 26`), and the soft outer boundary (`124m`).
+///   central roundabout roadway (`r > 26`), the NE commercial plaza, and the soft
+///   outer boundary (`124m`).
+/// - Solid building colliders protect McDonald's (leaving the surrounding drive-through
+///   loop open) and ICA Servett (leaving the 30-car parking lot and walkways open).
 pub fn default_world_layout() -> WorldLayout {
-    let mut obstacles = Vec::with_capacity(41);
+    let mut obstacles = Vec::with_capacity(42);
     let quarter = TAU / 4.0;
 
     // Solid central roundabout island collider at origin.
@@ -60,48 +73,123 @@ pub fn default_world_layout() -> WorldLayout {
     // Inner town quadrant apartment blocks & Faluröd corner houses facing the roundabout.
     for i in 0..4 {
         let base = (i as f32) * quarter;
-        obstacles.push(polar_obstacle(34.0, base + 0.785, 4.2, OBSTACLE_HOUSE));
+        push_if_outside_plaza(
+            &mut obstacles,
+            polar_obstacle(34.0, base + 0.785, 4.2, OBSTACLE_HOUSE),
+        );
     }
 
     // Inner town quadrant spruce and birch trees.
     for i in 0..4 {
         let base = (i as f32) * quarter;
-        obstacles.push(polar_obstacle(46.5, base + 0.45, 2.2, OBSTACLE_TREE));
-        obstacles.push(polar_obstacle(46.5, base + 1.12, 2.2, OBSTACLE_TREE));
+        push_if_outside_plaza(
+            &mut obstacles,
+            polar_obstacle(46.5, base + 0.45, 2.2, OBSTACLE_TREE),
+        );
+        push_if_outside_plaza(
+            &mut obstacles,
+            polar_obstacle(46.5, base + 1.12, 2.2, OBSTACLE_TREE),
+        );
     }
 
     // Inner quadrant park/street furniture facing the boulevard.
     for i in 0..4 {
         let base = (i as f32) * quarter;
-        obstacles.push(polar_obstacle(48.0, base + 0.785, 2.2, OBSTACLE_ARCH));
+        push_if_outside_plaza(
+            &mut obstacles,
+            polar_obstacle(48.0, base + 0.785, 2.2, OBSTACLE_ARCH),
+        );
     }
 
     // Outer suburb Faluröd villas and town houses (2 per quadrant).
     for i in 0..4 {
         let base = (i as f32) * quarter;
-        obstacles.push(polar_obstacle(88.0, base + 0.42, 4.4, OBSTACLE_HOUSE));
-        obstacles.push(polar_obstacle(88.0, base + 1.15, 4.4, OBSTACLE_HOUSE));
+        push_if_outside_plaza(
+            &mut obstacles,
+            polar_obstacle(88.0, base + 0.42, 4.4, OBSTACLE_HOUSE),
+        );
+        push_if_outside_plaza(
+            &mut obstacles,
+            polar_obstacle(88.0, base + 1.15, 4.4, OBSTACLE_HOUSE),
+        );
     }
 
     // Outer boulevard bus-stop shelters (*Busshållplats*), 1 per quadrant.
     for i in 0..4 {
         let base = (i as f32) * quarter;
-        obstacles.push(polar_obstacle(80.5, base + 0.25, 2.0, OBSTACLE_ARCH));
+        push_if_outside_plaza(
+            &mut obstacles,
+            polar_obstacle(80.5, base + 0.25, 2.0, OBSTACLE_ARCH),
+        );
     }
 
     // Outer Nordic spruce and birch woodland ring (3 per quadrant).
     for i in 0..4 {
         let base = (i as f32) * quarter;
-        obstacles.push(polar_obstacle(104.0, base + 0.22, 2.5, OBSTACLE_TREE));
-        obstacles.push(polar_obstacle(102.0, base + 0.785, 2.8, OBSTACLE_TREE));
-        obstacles.push(polar_obstacle(104.0, base + 1.35, 2.5, OBSTACLE_TREE));
+        push_if_outside_plaza(
+            &mut obstacles,
+            polar_obstacle(104.0, base + 0.22, 2.5, OBSTACLE_TREE),
+        );
+        push_if_outside_plaza(
+            &mut obstacles,
+            polar_obstacle(102.0, base + 0.785, 2.8, OBSTACLE_TREE),
+        );
+        push_if_outside_plaza(
+            &mut obstacles,
+            polar_obstacle(104.0, base + 1.35, 2.5, OBSTACLE_TREE),
+        );
     }
+
+    // Solid McDonald's building colliders (x = 86..100, z = -33..-23).
+    // Leaves the surrounding drive-through lane (x <= 83, z <= -35, x >= 102) open.
+    obstacles.push(WorldObstacle {
+        x: 90.0,
+        z: -28.0,
+        radius: 4.8,
+        kind: OBSTACLE_MCDONALDS,
+    });
+    obstacles.push(WorldObstacle {
+        x: 96.0,
+        z: -28.0,
+        radius: 4.8,
+        kind: OBSTACLE_MCDONALDS,
+    });
+
+    // Solid ICA Servett grocery store colliders (x = 100..113, z = -12..26).
+    obstacles.push(WorldObstacle {
+        x: 106.5,
+        z: -5.0,
+        radius: 6.2,
+        kind: OBSTACLE_ICA_STORE,
+    });
+    obstacles.push(WorldObstacle {
+        x: 106.5,
+        z: 7.0,
+        radius: 6.2,
+        kind: OBSTACLE_ICA_STORE,
+    });
+    obstacles.push(WorldObstacle {
+        x: 106.5,
+        z: 19.0,
+        radius: 6.2,
+        kind: OBSTACLE_ICA_STORE,
+    });
 
     WorldLayout {
         world_radius: DEFAULT_WORLD_RADIUS,
         road_radius: DEFAULT_ROAD_RADIUS,
         road_width: DEFAULT_ROAD_WIDTH,
         obstacles,
+    }
+}
+
+fn is_in_commercial_plaza(x: f32, z: f32) -> bool {
+    (PLAZA_MIN_X..=PLAZA_MAX_X).contains(&x) && (PLAZA_MIN_Z..=PLAZA_MAX_Z).contains(&z)
+}
+
+fn push_if_outside_plaza(obstacles: &mut Vec<WorldObstacle>, obs: WorldObstacle) {
+    if !is_in_commercial_plaza(obs.x, obs.z) {
+        obstacles.push(obs);
     }
 }
 
@@ -240,7 +328,7 @@ mod tests {
         assert_eq!(world.world_radius, 130.0);
         assert_eq!(world.road_radius, 65.0);
         assert_eq!(world.road_width, 14.0);
-        assert_eq!(world.obstacles.len(), 41);
+        assert_eq!(world.obstacles.len(), 42);
 
         let max_radius = world.world_radius - BOUNDARY_MARGIN;
 
@@ -248,6 +336,8 @@ mod tests {
         let mut has_houses = false;
         let mut has_arches = false;
         let mut island_count = 0;
+        let mut mcdonalds_count = 0;
+        let mut ica_count = 0;
 
         for (i, obs) in world.obstacles.iter().enumerate() {
             match obs.kind {
@@ -260,11 +350,19 @@ mod tests {
                     assert_eq!(obs.z, 0.0);
                     assert_eq!(obs.radius, ROUNDABOUT_ISLAND_RADIUS);
                 }
+                OBSTACLE_MCDONALDS => mcdonalds_count += 1,
+                OBSTACLE_ICA_STORE => ica_count += 1,
                 other => panic!("unexpected obstacle kind {other}"),
             }
 
             let dist = (obs.x * obs.x + obs.z * obs.z).sqrt();
-            if obs.kind != OBSTACLE_ROUNDABOUT_ISLAND {
+            if obs.kind < OBSTACLE_ROUNDABOUT_ISLAND {
+                assert!(
+                    !is_in_commercial_plaza(obs.x, obs.z),
+                    "procedural obstacle {i} overlaps commercial plaza (x={}, z={})",
+                    obs.x,
+                    obs.z
+                );
                 assert!(
                     (dist - world.road_radius).abs() > 11.0,
                     "obstacle {i} too close to outer ring road center (dist={dist})"
@@ -286,6 +384,9 @@ mod tests {
                     dist > 26.0,
                     "obstacle {i} overlaps central roundabout roadway (dist={dist})"
                 );
+            }
+
+            if obs.kind != OBSTACLE_ROUNDABOUT_ISLAND {
                 assert!(
                     dist + obs.radius <= max_radius - 2.0,
                     "obstacle {i} too close to outer boundary (dist={dist}, r={})",
@@ -294,6 +395,10 @@ mod tests {
             }
 
             for (j, other) in world.obstacles.iter().enumerate().skip(i + 1) {
+                // Multi-circle colliders representing the same commercial building intentionally overlap.
+                if obs.kind >= OBSTACLE_MCDONALDS && obs.kind == other.kind {
+                    continue;
+                }
                 let dx = obs.x - other.x;
                 let dz = obs.z - other.z;
                 let sep = (dx * dx + dz * dz).sqrt();
@@ -306,6 +411,57 @@ mod tests {
 
         assert!(has_trees && has_houses && has_arches);
         assert_eq!(island_count, 1);
+        assert_eq!(mcdonalds_count, 2);
+        assert_eq!(ica_count, 3);
+    }
+
+    #[test]
+    fn commercial_plaza_buildings_block_interior_but_keep_drive_through_and_lot_open() {
+        let world = default_world_layout();
+
+        // Inside McDonald's building -> deflected cleanly outside.
+        let mcd_hit = resolve_world_collision(93.0, -28.0, 0.0, 8.0, &world, 1.8);
+        assert!(mcd_hit.collided);
+
+        // Inside ICA Servett store -> deflected cleanly outside.
+        let ica_hit = resolve_world_collision(106.5, 7.0, 0.0, 8.0, &world, 1.8);
+        assert!(ica_hit.collided);
+
+        // Drive-through lane waypoints around McDonald's remain completely clear.
+        let drive_through_points = [
+            (80.2, -19.0),
+            (80.2, -28.0),
+            (80.2, -36.5),
+            (93.0, -36.5),
+            (103.5, -36.5),
+            (103.5, -30.0),
+            (103.5, -25.0),
+            (103.5, -18.0),
+        ];
+        for (px, pz) in drive_through_points {
+            let res = resolve_world_collision(px, pz, 0.0, 5.0, &world, 1.8);
+            assert!(
+                !res.collided,
+                "drive-through point ({px}, {pz}) collided unexpectedly"
+            );
+        }
+
+        // Parking lot aisle and West/East stall centers remain completely clear.
+        let parking_points = [
+            (85.0, -11.7),
+            (85.0, 6.5),
+            (85.0, 24.7),
+            (79.0, -11.7),
+            (91.0, -1.3),
+            (91.0, 24.7),
+        ];
+        for (px, pz) in parking_points {
+            let res = resolve_world_collision(px, pz, 0.0, 3.0, &world, 1.8);
+            assert!(
+                !res.collided,
+                "parking lot point ({px}, {pz}) collided unexpectedly"
+            );
+        }
     }
 
     #[test]

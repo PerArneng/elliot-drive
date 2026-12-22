@@ -114,7 +114,7 @@ describe("simulation edge", () => {
     expect(snap.gear).toBe("drive");
     expect(snap.cameraMode).toBe("third-person");
     expect(snap.playerHonking).toBe(false);
-    expect(snap.traffic).toHaveLength(12);
+    expect(snap.traffic).toHaveLength(21);
     expect(snap.trafficTimeSecs).toBeCloseTo(INITIAL_CYCLE_TIME_SECS + 1 / 60, 5);
     expect(snap.trafficHonks).toEqual([]);
   });
@@ -128,7 +128,7 @@ describe("simulation edge", () => {
       0,
     );
     expect(honkZeroDt.playerHonking).toBe(true);
-    expect(honkZeroDt.traffic).toHaveLength(12);
+    expect(honkZeroDt.traffic).toHaveLength(21);
     expect(honkZeroDt.trafficTimeSecs).toBeCloseTo(INITIAL_CYCLE_TIME_SECS, 5);
     expect(honkZeroDt.trafficHonks).toEqual([]);
 
@@ -140,7 +140,7 @@ describe("simulation edge", () => {
       );
     }
     expect(snap.playerHonking).toBe(false);
-    expect(snap.traffic).toHaveLength(12);
+    expect(snap.traffic).toHaveLength(21);
     expect(snap.trafficTimeSecs).toBeCloseTo(
       (INITIAL_CYCLE_TIME_SECS + 1.0) % SIGNAL_CYCLE_SECS,
       4,
@@ -232,7 +232,7 @@ describe("simulation edge", () => {
       fetchFn: async () => new Response(null, { status: 404 }),
     });
     expect(notFound).toBeInstanceOf(LocalSimulationEngine);
-    expect(notFound.worldLayout().obstacles).toHaveLength(41);
+    expect(notFound.worldLayout().obstacles).toHaveLength(42);
 
     const networkError = await createSimulationEngine("/missing.wasm", {
       fetchFn: async () => {

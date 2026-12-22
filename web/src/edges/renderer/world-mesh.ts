@@ -9,6 +9,7 @@ import {
 import { terrainHeight, terrainOrientation } from "../../core/terrain";
 import type { WorldLayout, WorldObstacle } from "../../types/drive";
 import { sunDirection } from "./atmosphere";
+import { createCommercialPlaza, isInPlazaExclusion } from "./commercial-plaza";
 import { createForest, keepCardNormals, type TreePlacement } from "./foliage";
 import {
   createDirectionalGantryPost,
@@ -649,7 +650,7 @@ export function createWorldMesh(layout: WorldLayout): WorldMeshRig {
       group.add(dash);
     }
 
-    // Ring road quadrant sidewalk/curb/edge arcs.
+    // Ring road quadrant sidewalk/curb/edge arcs (with curb cuts on East side for plaza driveways).
     const armFlatMatrix = buildPlacementMatrix(i, 0, 0, -Math.PI / 2);
 
     const innerSwArc = new THREE.Mesh(
@@ -663,16 +664,46 @@ export function createWorldMesh(layout: WorldLayout): WorldMeshRig {
     innerSwArc.receiveShadow = true;
     group.add(innerSwArc);
 
-    const outerSwArc = new THREE.Mesh(
-      conformToTerrain(
-        new THREE.RingGeometry(outerRoadR, outerRoadR + 2.4, 28, 2, outerGapHalfAngle, outerArcLen),
-        0.075,
-        armFlatMatrix,
-      ),
-      sidewalkMat,
-    );
-    outerSwArc.receiveShadow = true;
-    group.add(outerSwArc);
+    const outerArcRanges: readonly (readonly [number, number])[] =
+      i === 0
+        ? [
+            // North-East quadrant: leave opening for North plaza driveway at z = -24 (width 10m).
+            [outerGapHalfAngle, 0.255 - outerGapHalfAngle],
+            [0.425, outerGapHalfAngle + outerArcLen - 0.425],
+          ]
+        : i === 3
+          ? [
+              // South-East quadrant: stop before South plaza driveway at z = +10 (width 10m).
+              [outerGapHalfAngle, 1.35 - outerGapHalfAngle],
+            ]
+          : [[outerGapHalfAngle, outerArcLen]];
+
+    for (const [arcStart, arcSpan] of outerArcRanges) {
+      if (arcSpan <= 0.02) {
+        continue;
+      }
+      const outerSwArc = new THREE.Mesh(
+        conformToTerrain(
+          new THREE.RingGeometry(outerRoadR, outerRoadR + 2.4, 28, 2, arcStart, arcSpan),
+          0.075,
+          armFlatMatrix,
+        ),
+        sidewalkMat,
+      );
+      outerSwArc.receiveShadow = true;
+      group.add(outerSwArc);
+
+      const outerCbArc = new THREE.Mesh(
+        conformToTerrain(
+          new THREE.RingGeometry(outerRoadR, outerRoadR + 0.32, 28, 1, arcStart, arcSpan),
+          0.14,
+          armFlatMatrix,
+        ),
+        curbMat,
+      );
+      outerCbArc.receiveShadow = true;
+      group.add(outerCbArc);
+    }
 
     const innerCbArc = new THREE.Mesh(
       conformToTerrain(
@@ -684,17 +715,6 @@ export function createWorldMesh(layout: WorldLayout): WorldMeshRig {
     );
     innerCbArc.receiveShadow = true;
     group.add(innerCbArc);
-
-    const outerCbArc = new THREE.Mesh(
-      conformToTerrain(
-        new THREE.RingGeometry(outerRoadR, outerRoadR + 0.32, 28, 1, outerGapHalfAngle, outerArcLen),
-        0.14,
-        armFlatMatrix,
-      ),
-      curbMat,
-    );
-    outerCbArc.receiveShadow = true;
-    group.add(outerCbArc);
 
     const innerEdge = new THREE.Mesh(
       conformToTerrain(
@@ -840,17 +860,19 @@ export function createWorldMesh(layout: WorldLayout): WorldMeshRig {
     speed30Sign.rotation.y = Math.PI / 2;
     arm.add(speed30Sign);
 
-    const speed50Sign = createSignPost(tracker, signs, 3.15, [
-      { mat: signs.speed50Mat, width: 0.9, height: 0.9, y: 2.75 },
-    ]);
-    placeOnArmTerrain(speed50Sign, i, outerRoadR + 1.15, -18.5);
-    arm.add(speed50Sign);
+    if (i !== 0) {
+      const speed50Sign = createSignPost(tracker, signs, 3.15, [
+        { mat: signs.speed50Mat, width: 0.9, height: 0.9, y: 2.75 },
+      ]);
+      placeOnArmTerrain(speed50Sign, i, outerRoadR + 1.15, -18.5);
+      arm.add(speed50Sign);
 
-    const pedSignFwd = createSignPost(tracker, signs, 2.9, [
-      { mat: signs.pedestrianMat, width: 0.78, height: 0.78, y: 2.52 },
-    ]);
-    placeOnArmTerrain(pedSignFwd, i, outerRoadR + 1.1, -8.5);
-    arm.add(pedSignFwd);
+      const pedSignFwd = createSignPost(tracker, signs, 2.9, [
+        { mat: signs.pedestrianMat, width: 0.78, height: 0.78, y: 2.52 },
+      ]);
+      placeOnArmTerrain(pedSignFwd, i, outerRoadR + 1.1, -8.5);
+      arm.add(pedSignFwd);
+    }
 
     const pedSignAvenue = createSignPost(tracker, signs, 2.8, [
       { mat: signs.pedestrianMat, width: 0.74, height: 0.74, y: 2.45 },
@@ -867,12 +889,14 @@ export function createWorldMesh(layout: WorldLayout): WorldMeshRig {
     placeOnArmTerrain(gantry, i, innerRoadR - 1.15, -9.2);
     arm.add(gantry);
 
-    const stopSign = createSignPost(tracker, signs, 2.9, [
-      { mat: signs.stopMat, width: 0.9, height: 0.9, y: 2.52 },
-    ]);
-    placeOnArmTerrain(stopSign, i, outerRoadR + 2.8, -(sideStubWidth / 2 + 1.05));
-    stopSign.rotation.y = Math.PI / 2;
-    arm.add(stopSign);
+    if (i !== 0) {
+      const stopSign = createSignPost(tracker, signs, 2.9, [
+        { mat: signs.stopMat, width: 0.9, height: 0.9, y: 2.52 },
+      ]);
+      placeOnArmTerrain(stopSign, i, outerRoadR + 2.8, -(sideStubWidth / 2 + 1.05));
+      stopSign.rotation.y = Math.PI / 2;
+      arm.add(stopSign);
+    }
 
     const islandSign = createSignPost(tracker, signs, 2.25, [
       { mat: signs.roundaboutMat, width: 0.85, height: 0.85, y: 1.85 },
@@ -884,8 +908,10 @@ export function createWorldMesh(layout: WorldLayout): WorldMeshRig {
     // Galvanized Swedish street lamps along the avenue and boulevard corner.
     addStreetLamp(arm, i, 32, halfAve + 1.3, -Math.PI / 2);
     addStreetLamp(arm, i, 45, -(halfAve + 1.3), Math.PI / 2);
-    addStreetLamp(arm, i, outerRoadR + 1.3, 24, 0);
-    addStreetLamp(arm, i, outerRoadR + 1.3, -34, 0);
+    if (i !== 0) {
+      addStreetLamp(arm, i, outerRoadR + 1.3, 24, 0);
+      addStreetLamp(arm, i, outerRoadR + 1.3, -34, 0);
+    }
 
     group.add(arm);
   }
@@ -1389,8 +1415,8 @@ export function createWorldMesh(layout: WorldLayout): WorldMeshRig {
   };
 
   layout.obstacles.forEach((obstacle, idx) => {
-    if (obstacle.kind === OBSTACLE_ROUNDABOUT_ISLAND) {
-      // Visual central roundabout island is already built above to match collider.
+    if (obstacle.kind >= OBSTACLE_ROUNDABOUT_ISLAND) {
+      // Kind 4 (roundabout island) and kinds 5/6 (McDonald's, ICA Servett) have dedicated meshes.
       return;
     }
     if (obstacle.kind === 2) {
@@ -1574,7 +1600,7 @@ export function createWorldMesh(layout: WorldLayout): WorldMeshRig {
       const r = Math.sqrt(tuftRand()) * (worldRadius + 14);
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
-      if (signedRoadDistance(x, z) < 3.4 || obstacleHit(x, z)) {
+      if (signedRoadDistance(x, z) < 3.4 || isInPlazaExclusion(x, z) || obstacleHit(x, z)) {
         continue;
       }
       dummy.rotation.set(0, tuftRand() * Math.PI, 0);
@@ -1614,7 +1640,10 @@ export function createWorldMesh(layout: WorldLayout): WorldMeshRig {
       if (Math.abs(x) < sideStubWidth / 2 + 3 || Math.abs(z) < sideStubWidth / 2 + 3) {
         continue;
       }
-      if (layout.obstacles.some((o) => Math.hypot(o.x - x, o.z - z) < o.radius + 0.8)) {
+      if (
+        isInPlazaExclusion(x, z) ||
+        layout.obstacles.some((o) => Math.hypot(o.x - x, o.z - z) < o.radius + 0.8)
+      ) {
         continue;
       }
       dummy.rotation.set(0, -theta, 0);
@@ -1674,6 +1703,15 @@ export function createWorldMesh(layout: WorldLayout): WorldMeshRig {
       geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     }
   }
+
+  // ---- NE Commercial Plaza: McDonald's with Drive-Through, ICA Servett & 30-car parking lot ----
+  const commercialPlaza = createCommercialPlaza({
+    tracker,
+    asphaltSet,
+    sidewalkSet,
+    graniteSet,
+  });
+  group.add(commercialPlaza);
 
   return {
     group,

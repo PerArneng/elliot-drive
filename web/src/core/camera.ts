@@ -1,5 +1,5 @@
 import type { CameraMode, DriveSnapshot } from "../types/drive";
-import { terrainHeight, terrainOrientation } from "./terrain";
+import { grassBumpOffset, terrainHeight, terrainOrientation } from "./terrain";
 
 export interface Vec3 {
   readonly x: number;
@@ -172,7 +172,10 @@ export function computeCameraTarget(snapshot: DriveSnapshot): CameraPose {
   const carZ = finiteOrZero(snapshot.z);
   const heading = finiteOrZero(snapshot.headingRad);
   const orient = terrainOrientation(carX, carZ, heading);
-  const carOrigin: Vec3 = { x: carX, y: orient.y, z: carZ };
+  const bump = grassBumpOffset(carX, carZ, snapshot.speedMps, snapshot.wheelSpinRad);
+  const carOrigin: Vec3 = { x: carX, y: orient.y + bump.yOffset, z: carZ };
+  const carPitch = orient.pitchRad + bump.pitchOffset;
+  const carRoll = orient.rollRad + bump.rollOffset;
   const fovDeg = computeFovDeg(snapshot.cameraMode, snapshot.speedMps);
 
   if (snapshot.cameraMode === "cockpit") {
@@ -189,15 +192,16 @@ export function computeCameraTarget(snapshot: DriveSnapshot): CameraPose {
       z: -COCKPIT_LOOK_AHEAD_M,
     };
     return {
-      position: addVec3(carOrigin, rotateVehicleLocal(localEye, orient.pitchRad, heading, orient.rollRad)),
-      lookAt: addVec3(carOrigin, rotateVehicleLocal(localLook, orient.pitchRad, heading, orient.rollRad)),
-      up: rotateVehicleLocal(WORLD_UP, orient.pitchRad, heading, orient.rollRad),
+      position: addVec3(carOrigin, rotateVehicleLocal(localEye, carPitch, heading, carRoll)),
+      lookAt: addVec3(carOrigin, rotateVehicleLocal(localLook, carPitch, heading, carRoll)),
+      up: rotateVehicleLocal(WORLD_UP, carPitch, heading, carRoll),
       fovDeg,
     };
   }
 
-  // Third-person chase camera follows terrain elevation and gentle pitch so
-  // cresting a hill never clips the camera into the slope behind the car.
+  // Third-person chase camera follows terrain elevation, gentle pitch, and
+  // damped off-road grass jounce so cresting a hill never clips into the slope.
+  const chaseRoll = bump.rollOffset * 0.65;
   const localChase: Vec3 = {
     x: 0,
     y: THIRD_PERSON_HEIGHT_M,
@@ -210,9 +214,11 @@ export function computeCameraTarget(snapshot: DriveSnapshot): CameraPose {
   };
   const rawPos = addVec3(
     carOrigin,
-    rotateVehicleLocal(localChase, orient.pitchRad, heading, 0),
+    rotateVehicleLocal(localChase, carPitch, heading, chaseRoll),
   );
   const minGroundY = terrainHeight(rawPos.x, rawPos.z) + THIRD_PERSON_MIN_GROUND_CLEARANCE_M;
+  const chaseUp =
+    chaseRoll === 0 ? WORLD_UP : rotateVehicleLocal(WORLD_UP, 0, heading, chaseRoll);
   return {
     position: {
       x: rawPos.x,
@@ -221,9 +227,9 @@ export function computeCameraTarget(snapshot: DriveSnapshot): CameraPose {
     },
     lookAt: addVec3(
       carOrigin,
-      rotateVehicleLocal(localChaseLook, orient.pitchRad, heading, 0),
+      rotateVehicleLocal(localChaseLook, carPitch, heading, chaseRoll),
     ),
-    up: WORLD_UP,
+    up: chaseUp,
     fovDeg,
   };
 }

@@ -18,6 +18,23 @@ export const OBSTACLE_TREE = 1;
 export const OBSTACLE_HOUSE = 2;
 export const OBSTACLE_ARCH = 3;
 export const OBSTACLE_ROUNDABOUT_ISLAND = 4;
+export const OBSTACLE_MCDONALDS = 5;
+export const OBSTACLE_ICA_STORE = 6;
+
+const PLAZA_MIN_X = 72.0;
+const PLAZA_MAX_X = 118.0;
+const PLAZA_MIN_Z = -44.0;
+const PLAZA_MAX_Z = 34.0;
+
+function isInCommercialPlaza(x: number, z: number): boolean {
+  return x >= PLAZA_MIN_X && x <= PLAZA_MAX_X && z >= PLAZA_MIN_Z && z <= PLAZA_MAX_Z;
+}
+
+function pushIfOutsidePlaza(obstacles: WorldObstacle[], obs: WorldObstacle): void {
+  if (!isInCommercialPlaza(obs.x, obs.z)) {
+    obstacles.push(obs);
+  }
+}
 
 export const ROUNDABOUT_ISLAND_RADIUS = 9.5;
 export const ROUNDABOUT_OUTER_RADIUS = 22.0;
@@ -171,42 +188,56 @@ export function defaultWorldLayout(): WorldLayout {
   // Inner town quadrant apartment blocks & Faluröd corner houses facing the roundabout.
   for (let i = 0; i < 4; i++) {
     const base = i * quarter;
-    obstacles.push(polarObstacle(34.0, base + 0.785, 4.2, OBSTACLE_HOUSE));
+    pushIfOutsidePlaza(obstacles, polarObstacle(34.0, base + 0.785, 4.2, OBSTACLE_HOUSE));
   }
 
   // Inner town quadrant spruce and birch trees.
   for (let i = 0; i < 4; i++) {
     const base = i * quarter;
-    obstacles.push(polarObstacle(46.5, base + 0.45, 2.2, OBSTACLE_TREE));
-    obstacles.push(polarObstacle(46.5, base + 1.12, 2.2, OBSTACLE_TREE));
+    pushIfOutsidePlaza(obstacles, polarObstacle(46.5, base + 0.45, 2.2, OBSTACLE_TREE));
+    pushIfOutsidePlaza(obstacles, polarObstacle(46.5, base + 1.12, 2.2, OBSTACLE_TREE));
   }
 
   // Inner quadrant park/street furniture facing the boulevard.
   for (let i = 0; i < 4; i++) {
     const base = i * quarter;
-    obstacles.push(polarObstacle(48.0, base + 0.785, 2.2, OBSTACLE_ARCH));
+    pushIfOutsidePlaza(obstacles, polarObstacle(48.0, base + 0.785, 2.2, OBSTACLE_ARCH));
   }
 
   // Outer suburb Faluröd villas and town houses (2 per quadrant).
   for (let i = 0; i < 4; i++) {
     const base = i * quarter;
-    obstacles.push(polarObstacle(88.0, base + 0.42, 4.4, OBSTACLE_HOUSE));
-    obstacles.push(polarObstacle(88.0, base + 1.15, 4.4, OBSTACLE_HOUSE));
+    pushIfOutsidePlaza(obstacles, polarObstacle(88.0, base + 0.42, 4.4, OBSTACLE_HOUSE));
+    pushIfOutsidePlaza(obstacles, polarObstacle(88.0, base + 1.15, 4.4, OBSTACLE_HOUSE));
   }
 
   // Outer boulevard bus-stop shelters (Busshållplats), 1 per quadrant.
   for (let i = 0; i < 4; i++) {
     const base = i * quarter;
-    obstacles.push(polarObstacle(80.5, base + 0.25, 2.0, OBSTACLE_ARCH));
+    pushIfOutsidePlaza(obstacles, polarObstacle(80.5, base + 0.25, 2.0, OBSTACLE_ARCH));
   }
 
   // Outer Nordic spruce and birch woodland ring (3 per quadrant).
   for (let i = 0; i < 4; i++) {
     const base = i * quarter;
-    obstacles.push(polarObstacle(104.0, base + 0.22, 2.5, OBSTACLE_TREE));
-    obstacles.push(polarObstacle(102.0, base + 0.785, 2.8, OBSTACLE_TREE));
-    obstacles.push(polarObstacle(104.0, base + 1.35, 2.5, OBSTACLE_TREE));
+    pushIfOutsidePlaza(obstacles, polarObstacle(104.0, base + 0.22, 2.5, OBSTACLE_TREE));
+    pushIfOutsidePlaza(obstacles, polarObstacle(102.0, base + 0.785, 2.8, OBSTACLE_TREE));
+    pushIfOutsidePlaza(obstacles, polarObstacle(104.0, base + 1.35, 2.5, OBSTACLE_TREE));
   }
+
+  // Solid McDonald's building colliders (x = 86..100, z = -33..-23).
+  // Leaves the surrounding drive-through lane (x <= 83, z <= -35, x >= 102) open.
+  obstacles.push(
+    { x: 90.0, z: -28.0, radius: 4.8, kind: OBSTACLE_MCDONALDS },
+    { x: 96.0, z: -28.0, radius: 4.8, kind: OBSTACLE_MCDONALDS },
+  );
+
+  // Solid ICA Servett grocery store colliders (x = 100..113, z = -12..26).
+  obstacles.push(
+    { x: 106.5, z: -5.0, radius: 6.2, kind: OBSTACLE_ICA_STORE },
+    { x: 106.5, z: 7.0, radius: 6.2, kind: OBSTACLE_ICA_STORE },
+    { x: 106.5, z: 19.0, radius: 6.2, kind: OBSTACLE_ICA_STORE },
+  );
 
   return {
     worldRadius: DEFAULT_WORLD_RADIUS,

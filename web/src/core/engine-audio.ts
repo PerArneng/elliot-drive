@@ -1,4 +1,5 @@
 import type { DriveSnapshot } from "../types/drive";
+import { surfaceAt } from "./terrain";
 
 export const IDLE_RPM = 720;
 export const MAX_RPM = 4200;
@@ -29,6 +30,12 @@ const ENGINE_GAIN_RPM_SPAN = 0.08;
 const ENGINE_GAIN_LOAD_SPAN = 0.12; // 0.14 idle -> 0.34 max
 const ROAD_GAIN_MAX = 0.08;
 
+const GRASS_MIN_SPEED_MPS = 0.2;
+const GRASS_GAIN_MIN = 0.04;
+const GRASS_GAIN_MAX = 0.28;
+const GRASS_CUTOFF_MIN_HZ = 240;
+const GRASS_CUTOFF_MAX_HZ = 620;
+
 export interface EngineAudioState {
   readonly rpm: number;
   readonly load: number;
@@ -45,6 +52,8 @@ export interface EngineAudioParams {
   readonly filterCutoffHz: number;
   readonly engineGain: number;
   readonly roadGain: number;
+  readonly grassGain: number;
+  readonly grassCutoffHz: number;
 }
 
 export interface EngineAudioStepResult {
@@ -130,6 +139,8 @@ function computeParams(
   gearIndex: number,
   absSpeedMps: number,
   cameraMode: DriveSnapshot["cameraMode"],
+  x: number,
+  z: number,
 ): EngineAudioParams {
   const rpmNorm = clamp((rpm - IDLE_RPM) / (MAX_RPM - IDLE_RPM), 0, 1);
   const clampedLoad = clamp(load, 0, 1);
@@ -155,6 +166,21 @@ function computeParams(
   const speedNorm = clamp(absSpeedMps / MAX_FORWARD_SPEED_MPS, 0, 1);
   const roadGain = Math.pow(speedNorm, 1.15) * ROAD_GAIN_MAX;
 
+  const onGrass = surfaceAt(x, z) === "grass";
+  const grassGain =
+    onGrass && absSpeedMps >= GRASS_MIN_SPEED_MPS
+      ? clamp(
+          GRASS_GAIN_MIN + Math.pow(speedNorm, 0.9) * (GRASS_GAIN_MAX - GRASS_GAIN_MIN),
+          GRASS_GAIN_MIN,
+          GRASS_GAIN_MAX,
+        )
+      : 0;
+  const grassCutoffHz = clamp(
+    GRASS_CUTOFF_MIN_HZ + speedNorm * (GRASS_CUTOFF_MAX_HZ - GRASS_CUTOFF_MIN_HZ),
+    GRASS_CUTOFF_MIN_HZ,
+    GRASS_CUTOFF_MAX_HZ,
+  );
+
   return {
     rpm,
     gearIndex,
@@ -163,6 +189,8 @@ function computeParams(
     filterCutoffHz,
     engineGain,
     roadGain,
+    grassGain,
+    grassCutoffHz,
   };
 }
 
@@ -235,12 +263,16 @@ export function stepEngineAudio(
     shiftCooldownSecs,
   };
 
+  const x = sanitizeFinite(snapshot.x, 0);
+  const z = sanitizeFinite(snapshot.z, 0);
   const params = computeParams(
     nextRpm,
     nextLoad,
     nextGear,
     absSpeedMps,
     snapshot.cameraMode,
+    x,
+    z,
   );
 
   return { state: nextState, params };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { terrainHeight, terrainOrientation } from "./terrain";
+import { grassBumpOffset, surfaceAt, terrainHeight, terrainOrientation } from "./terrain";
 
 describe("terrainHeight", () => {
   it("keeps the central roundabout completely flat at y = 0 for r <= 20", () => {
@@ -69,6 +69,128 @@ describe("terrainHeight", () => {
   it("is deterministic across repeated queries", () => {
     expect(terrainHeight(65, -18.5)).toBe(terrainHeight(65, -18.5));
     expect(terrainHeight(-42.3, 88.1)).toBe(terrainHeight(-42.3, 88.1));
+  });
+
+  it("flattens the commercial plaza terrace to y = 0 and blends smoothly back into hills", () => {
+    // Inside commercial plaza: ICA Servett, 30-car parking lot, and McDonald's drive-through.
+    const plazaPoints: readonly (readonly [number, number])[] = [
+      [72, -44],
+      [118, -44],
+      [72, 34],
+      [118, 34],
+      [85, 0],
+      [91, 10],
+      [108, -22],
+      [100, 28],
+    ];
+    for (const [x, z] of plazaPoints) {
+      expect(terrainHeight(x, z)).toBe(0);
+    }
+
+    // Just outside the terrace (within 7m transition) is smoothly between 0 and the outer hill height.
+    const midBlend = terrainHeight(121.5, 0);
+    const fullOuter = terrainHeight(130, 0);
+    expect(Math.abs(midBlend)).toBeGreaterThan(0);
+    expect(Math.abs(midBlend)).toBeLessThan(Math.abs(fullOuter));
+    expect(Math.abs(fullOuter)).toBeGreaterThan(2.0);
+  });
+});
+
+describe("surfaceAt", () => {
+  it("classifies roads, roundabout, and commercial plaza as asphalt", () => {
+    // Outer ring boulevard (r ∈ [57.5, 72.5])
+    expect(surfaceAt(65, 0)).toBe("asphalt");
+    expect(surfaceAt(-60, 0)).toBe("asphalt");
+    expect(surfaceAt(0, -70)).toBe("asphalt");
+    // N/S & E/W avenues (|x| <= 6.5 or |z| <= 6.5, r <= 73)
+    expect(surfaceAt(0, 40)).toBe("asphalt");
+    expect(surfaceAt(-40, 4)).toBe("asphalt");
+    expect(surfaceAt(0, 0)).toBe("asphalt");
+    // Central roundabout (r ∈ [9.5, 22.5])
+    expect(surfaceAt(12, 12)).toBe("asphalt"); // r ≈ 16.97
+    expect(surfaceAt(-15, 0)).toBe("asphalt");
+    // Commercial plaza (driveways, 30-car parking lot, drive-through pad)
+    expect(surfaceAt(79, -11)).toBe("asphalt");
+    expect(surfaceAt(85, 10)).toBe("asphalt");
+    expect(surfaceAt(108, -30)).toBe("asphalt");
+    expect(surfaceAt(70, -41)).toBe("asphalt");
+    expect(surfaceAt(114, 30)).toBe("asphalt");
+  });
+
+  it("classifies meadows, lawns, and outer fields as grass", () => {
+    expect(surfaceAt(35, 35)).toBe("grass");
+    expect(surfaceAt(-35, 35)).toBe("grass");
+    expect(surfaceAt(-35, -35)).toBe("grass");
+    expect(surfaceAt(35, -35)).toBe("grass");
+    expect(surfaceAt(90, 50)).toBe("grass");
+    expect(surfaceAt(130, 0)).toBe("grass");
+    expect(surfaceAt(0, 90)).toBe("grass");
+  });
+
+  it("returns asphalt safely for non-finite coordinates", () => {
+    expect(surfaceAt(Number.NaN, 35)).toBe("asphalt");
+    expect(surfaceAt(35, Number.POSITIVE_INFINITY)).toBe("asphalt");
+  });
+});
+
+describe("grassBumpOffset", () => {
+  it("returns all zeros on asphalt regardless of speed", () => {
+    expect(grassBumpOffset(65, 0, 15, 12.3)).toEqual({
+      yOffset: 0,
+      pitchOffset: 0,
+      rollOffset: 0,
+    });
+    expect(grassBumpOffset(85, 5, 10, 4.0)).toEqual({
+      yOffset: 0,
+      pitchOffset: 0,
+      rollOffset: 0,
+    });
+  });
+
+  it("returns all zeros on grass when stopped or below 0.4 m/s", () => {
+    expect(grassBumpOffset(35, 35, 0, 0)).toEqual({
+      yOffset: 0,
+      pitchOffset: 0,
+      rollOffset: 0,
+    });
+    expect(grassBumpOffset(35, 35, 0.39, 1.2)).toEqual({
+      yOffset: 0,
+      pitchOffset: 0,
+      rollOffset: 0,
+    });
+    expect(grassBumpOffset(35, 35, -0.35, 1.2)).toEqual({
+      yOffset: 0,
+      pitchOffset: 0,
+      rollOffset: 0,
+    });
+  });
+
+  it("produces deterministic bounded multi-frequency jounce scaled by speed on grass", () => {
+    const slow = grassBumpOffset(35.3, 36.1, 2.0, 1.5);
+    const fast = grassBumpOffset(35.3, 36.1, 14.0, 1.5);
+    const fastRepeat = grassBumpOffset(35.3, 36.1, 14.0, 1.5);
+
+    expect(fast).toEqual(fastRepeat);
+    expect(Math.hypot(fast.yOffset, fast.pitchOffset, fast.rollOffset)).toBeGreaterThan(
+      Math.hypot(slow.yOffset, slow.pitchOffset, slow.rollOffset),
+    );
+    expect(Math.abs(fast.yOffset)).toBeLessThanOrEqual(0.055 + 1e-9);
+    expect(Math.abs(fast.pitchOffset)).toBeLessThanOrEqual(0.022 + 1e-9);
+    expect(Math.abs(fast.rollOffset)).toBeLessThanOrEqual(0.032 + 1e-9);
+    expect(Math.abs(fast.yOffset) + Math.abs(fast.pitchOffset) + Math.abs(fast.rollOffset)).toBeGreaterThan(0.01);
+  });
+
+  it("handles non-finite inputs safely", () => {
+    expect(grassBumpOffset(Number.NaN, 35, 10, 0)).toEqual({
+      yOffset: 0,
+      pitchOffset: 0,
+      rollOffset: 0,
+    });
+    expect(grassBumpOffset(35, 35, Number.POSITIVE_INFINITY, 0)).toEqual({
+      yOffset: 0,
+      pitchOffset: 0,
+      rollOffset: 0,
+    });
   });
 });
 
