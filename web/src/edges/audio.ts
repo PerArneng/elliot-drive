@@ -198,8 +198,10 @@ export class WebAudioEngineSound implements EngineAudio {
       return;
     }
     this.listenersAttached = true;
-    window.addEventListener("pointerdown", this.handleGesture, { passive: true });
-    window.addEventListener("keydown", this.handleGesture, { passive: true });
+    window.addEventListener("pointerdown", this.handleGesture, { passive: true, capture: true });
+    window.addEventListener("click", this.handleGesture, { passive: true, capture: true });
+    window.addEventListener("touchstart", this.handleGesture, { passive: true, capture: true });
+    window.addEventListener("keydown", this.handleGesture, { passive: true, capture: true });
   }
 
   private detachGestureListeners(): void {
@@ -207,8 +209,10 @@ export class WebAudioEngineSound implements EngineAudio {
       return;
     }
     this.listenersAttached = false;
-    window.removeEventListener("pointerdown", this.handleGesture);
-    window.removeEventListener("keydown", this.handleGesture);
+    window.removeEventListener("pointerdown", this.handleGesture, { capture: true });
+    window.removeEventListener("click", this.handleGesture, { capture: true });
+    window.removeEventListener("touchstart", this.handleGesture, { capture: true });
+    window.removeEventListener("keydown", this.handleGesture, { capture: true });
   }
 
   private ensureGraph(): AudioGraph | null {
@@ -237,45 +241,45 @@ export class WebAudioEngineSound implements EngineAudio {
     const grassGainValue = initial?.grassGain ?? 0;
     const grassCutoffValue = initial?.grassCutoffHz ?? GRASS_BANDPASS_DEFAULT_HZ;
 
-    // Sub-bass triangle + main sawtooth + warm inline-5 harmonic triangle.
+    // Warm low triangle body + main sawtooth + inline-5 harmonic triangle (tuned into audible speaker lows).
     const subOsc = ctx.createOscillator();
     subOsc.type = "triangle";
-    subOsc.frequency.value = baseFreq * 0.5;
+    subOsc.frequency.value = baseFreq * 1.25;
 
     const mainOsc = ctx.createOscillator();
     mainOsc.type = "sawtooth";
-    mainOsc.frequency.value = baseFreq;
+    mainOsc.frequency.value = baseFreq * 1.5;
 
     const harmonicOsc = ctx.createOscillator();
     harmonicOsc.type = "triangle";
-    harmonicOsc.frequency.value = harmonicFreq;
+    harmonicOsc.frequency.value = harmonicFreq * 1.2;
 
     const subMix = ctx.createGain();
-    subMix.gain.value = 0.58;
+    subMix.gain.value = 0.72;
 
     const mainMix = ctx.createGain();
-    mainMix.gain.value = 0.36;
+    mainMix.gain.value = 0.56;
 
     const harmonicMix = ctx.createGain();
-    harmonicMix.gain.value = 0.22;
+    harmonicMix.gain.value = 0.34;
 
     const shaper = ctx.createWaveShaper();
-    shaper.curve = createSoftClipCurve(1.8);
+    shaper.curve = createSoftClipCurve(2.0);
     shaper.oversample = "2x";
 
-    // Cascaded 24 dB/oct lowpass filters for a deep, muffled cabin tone.
+    // Cascaded lowpass filters for a deep, muffled yet clearly audible cabin tone.
     const filter1 = ctx.createBiquadFilter();
     filter1.type = "lowpass";
-    filter1.frequency.value = cutoff;
-    filter1.Q.value = 1.3;
+    filter1.frequency.value = cutoff * 1.45;
+    filter1.Q.value = 1.4;
 
     const filter2 = ctx.createBiquadFilter();
     filter2.type = "lowpass";
-    filter2.frequency.value = cutoff;
-    filter2.Q.value = 1.2;
+    filter2.frequency.value = cutoff * 1.45;
+    filter2.Q.value = 1.1;
 
     const engineGain = ctx.createGain();
-    engineGain.gain.value = engineGainValue;
+    engineGain.gain.value = engineGainValue * 1.85;
 
     // Subtle low-passed cabin/tire road rumble.
     const roadSource = ctx.createBufferSource();
@@ -475,13 +479,13 @@ export class WebAudioEngineSound implements EngineAudio {
       grassCutoffHz,
     } = result.params;
 
-    graph.subOsc.frequency.setTargetAtTime(baseFreqHz * 0.5, now, tc);
-    graph.mainOsc.frequency.setTargetAtTime(baseFreqHz, now, tc);
-    graph.harmonicOsc.frequency.setTargetAtTime(harmonicFreqHz, now, tc);
-    graph.filter1.frequency.setTargetAtTime(filterCutoffHz, now, tc);
-    graph.filter2.frequency.setTargetAtTime(filterCutoffHz, now, tc);
-    graph.engineGain.gain.setTargetAtTime(engineGain, now, tc);
-    graph.roadGain.gain.setTargetAtTime(roadGain, now, tc);
+    graph.subOsc.frequency.setTargetAtTime(baseFreqHz * 1.25, now, tc);
+    graph.mainOsc.frequency.setTargetAtTime(baseFreqHz * 1.5, now, tc);
+    graph.harmonicOsc.frequency.setTargetAtTime(harmonicFreqHz * 1.2, now, tc);
+    graph.filter1.frequency.setTargetAtTime(filterCutoffHz * 1.45, now, tc);
+    graph.filter2.frequency.setTargetAtTime(filterCutoffHz * 1.45, now, tc);
+    graph.engineGain.gain.setTargetAtTime(engineGain * 1.85, now, tc);
+    graph.roadGain.gain.setTargetAtTime(roadGain * 1.4, now, tc);
 
     const speedRatio = Number.isFinite(snapshot.speedMps)
       ? Math.min(1, Math.abs(snapshot.speedMps) / 20)
