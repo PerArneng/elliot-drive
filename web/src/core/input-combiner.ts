@@ -3,6 +3,7 @@ import type { DriveInput } from "../types/drive";
 export interface InputSourcesSample {
   readonly webhid?: DriveInput | null;
   readonly gamepad?: DriveInput | null;
+  readonly touch?: DriveInput | null;
   readonly keyboard?: DriveInput | null;
 }
 
@@ -30,7 +31,12 @@ function sanitizeSteering(value: number): number {
 }
 
 function pickSteering(sources: InputSourcesSample): number {
-  const ordered = [sources.webhid, sources.gamepad, sources.keyboard];
+  const ordered = [
+    sources.webhid,
+    sources.gamepad,
+    sources.touch,
+    sources.keyboard,
+  ];
   for (const source of ordered) {
     if (source === null || source === undefined) {
       continue;
@@ -63,7 +69,7 @@ export function queueCameraToggle(
 }
 
 /**
- * Combines WebHID > Gamepad > Keyboard steering, OR-combines digital paddles,
+ * Combines WebHID > Gamepad > Touch > Keyboard steering, OR-combines digital paddles and horn,
  * and emits a single rising-edge `cameraToggle` pulse per press or programmatic trigger.
  */
 export function combineInputs(
@@ -74,15 +80,18 @@ export function combineInputs(
   const gas =
     Boolean(sources.webhid?.gas) ||
     Boolean(sources.gamepad?.gas) ||
+    Boolean(sources.touch?.gas) ||
     Boolean(sources.keyboard?.gas);
   const brakeReverse =
     Boolean(sources.webhid?.brakeReverse) ||
     Boolean(sources.gamepad?.brakeReverse) ||
+    Boolean(sources.touch?.brakeReverse) ||
     Boolean(sources.keyboard?.brakeReverse);
 
   const cameraPressed =
     Boolean(sources.webhid?.cameraToggle) ||
     Boolean(sources.gamepad?.cameraToggle) ||
+    Boolean(sources.touch?.cameraToggle) ||
     Boolean(sources.keyboard?.cameraToggle);
 
   const cameraToggle =
@@ -91,6 +100,7 @@ export function combineInputs(
   const horn =
     Boolean(sources.webhid?.horn) ||
     Boolean(sources.gamepad?.horn) ||
+    Boolean(sources.touch?.horn) ||
     Boolean(sources.keyboard?.horn);
 
   return {

@@ -6,12 +6,13 @@ import {
 } from "./input-combiner";
 
 describe("input-combiner", () => {
-  it("prioritizes steering WebHID > Gamepad > Keyboard and falls back when higher source is centered", () => {
+  it("prioritizes steering WebHID > Gamepad > Touch > Keyboard and falls back when higher source is centered", () => {
     const state = createInputCombinerState();
 
     const webhidWins = combineInputs(state, {
       webhid: { steering: 0.4, gas: false, brakeReverse: false, cameraToggle: false },
       gamepad: { steering: -0.7, gas: false, brakeReverse: false, cameraToggle: false },
+      touch: { steering: 0.5, gas: false, brakeReverse: false, cameraToggle: false },
       keyboard: { steering: -1, gas: false, brakeReverse: false, cameraToggle: false },
     });
     expect(webhidWins.input.steering).toBe(0.4);
@@ -19,26 +20,38 @@ describe("input-combiner", () => {
     const gamepadWins = combineInputs(state, {
       webhid: { steering: 0, gas: false, brakeReverse: false, cameraToggle: false },
       gamepad: { steering: -0.6, gas: false, brakeReverse: false, cameraToggle: false },
+      touch: { steering: 0.5, gas: false, brakeReverse: false, cameraToggle: false },
       keyboard: { steering: 0.9, gas: false, brakeReverse: false, cameraToggle: false },
     });
     expect(gamepadWins.input.steering).toBe(-0.6);
 
+    const touchWins = combineInputs(state, {
+      webhid: { steering: 0, gas: false, brakeReverse: false, cameraToggle: false },
+      gamepad: { steering: 0, gas: false, brakeReverse: false, cameraToggle: false },
+      touch: { steering: 0.5, gas: false, brakeReverse: false, cameraToggle: false },
+      keyboard: { steering: 0.9, gas: false, brakeReverse: false, cameraToggle: false },
+    });
+    expect(touchWins.input.steering).toBe(0.5);
+
     const keyboardWins = combineInputs(state, {
       webhid: { steering: 0, gas: false, brakeReverse: false, cameraToggle: false },
       gamepad: { steering: 0, gas: false, brakeReverse: false, cameraToggle: false },
+      touch: { steering: 0, gas: false, brakeReverse: false, cameraToggle: false },
       keyboard: { steering: 0.8, gas: false, brakeReverse: false, cameraToggle: false },
     });
     expect(keyboardWins.input.steering).toBe(0.8);
   });
 
-  it("OR-combines digital paddles and horn across sources", () => {
+  it("OR-combines digital paddles, camera toggle, and horn across sources including touch", () => {
     const result = combineInputs(createInputCombinerState(), {
       webhid: { steering: 0, gas: true, brakeReverse: false, cameraToggle: false, horn: false },
       gamepad: null,
-      keyboard: { steering: 0, gas: false, brakeReverse: true, cameraToggle: false, horn: true },
+      touch: { steering: 0, gas: false, brakeReverse: false, cameraToggle: true, horn: true },
+      keyboard: { steering: 0, gas: false, brakeReverse: true, cameraToggle: false, horn: false },
     });
     expect(result.input.gas).toBe(true);
     expect(result.input.brakeReverse).toBe(true);
+    expect(result.input.cameraToggle).toBe(true);
     expect(result.input.horn).toBe(true);
 
     // Held horn stays active on subsequent frames across any source.
@@ -51,6 +64,12 @@ describe("input-combiner", () => {
       gamepad: { steering: 0, gas: false, brakeReverse: false, cameraToggle: false, horn: true },
     });
     expect(fromGamepad.input.horn).toBe(true);
+
+    const fromTouchGasBrake = combineInputs(fromGamepad.state, {
+      touch: { steering: 0, gas: true, brakeReverse: true, cameraToggle: false, horn: false },
+    });
+    expect(fromTouchGasBrake.input.gas).toBe(true);
+    expect(fromTouchGasBrake.input.brakeReverse).toBe(true);
   });
 
   it("emits rising-edge cameraToggle once per press without flickering while held", () => {
@@ -119,5 +138,10 @@ describe("input-combiner", () => {
       gamepad: { steering: 4, gas: false, brakeReverse: false, cameraToggle: false },
     });
     expect(badSteer.input.steering).toBe(1);
+
+    const badTouchSteer = combineInputs(createInputCombinerState(), {
+      touch: { steering: -5, gas: false, brakeReverse: false, cameraToggle: false },
+    });
+    expect(badTouchSteer.input.steering).toBe(-1);
   });
 });

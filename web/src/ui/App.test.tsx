@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it } from "vitest";
 import {
   LocalSimulationEngine,
+  TOUCH_FADE_DELAY_SECS,
   type AppEdges,
   type Clock,
   type EngineAudio,
@@ -49,19 +50,21 @@ class FakeScheduler implements FrameScheduler {
   stepFrames(count: number, clock: ManualClock, frameMs = 16.67): void {
     for (let i = 0; i < count; i++) {
       clock.advance(frameMs);
-      const first = this.callbacks.entries().next();
-      if (first.done) {
+      const batch = [...this.callbacks.entries()];
+      if (batch.length === 0) {
         return;
       }
-      const [handle, callback] = first.value;
-      this.callbacks.delete(handle);
-      callback(clock.nowMs());
+      this.callbacks.clear();
+      for (const [, callback] of batch) {
+        callback(clock.nowMs());
+      }
     }
   }
 }
 
 class FakeInput implements InputSource {
   current: DriveInput = NEUTRAL_DRIVE_INPUT;
+  touchInput: DriveInput = NEUTRAL_DRIVE_INPUT;
   wheelStatus: WheelConnectionStatus = "disconnected";
   connectCalls = 0;
   connectBehavior: () => Promise<void> = async () => {
@@ -72,7 +75,13 @@ class FakeInput implements InputSource {
   read(): DriveInput {
     const cameraToggle = this.current.cameraToggle || this.queuedToggle;
     this.queuedToggle = false;
-    return { ...this.current, cameraToggle };
+    return {
+      steering: this.current.steering !== 0 ? this.current.steering : this.touchInput.steering,
+      gas: this.current.gas || this.touchInput.gas,
+      brakeReverse: this.current.brakeReverse || this.touchInput.brakeReverse,
+      cameraToggle,
+      horn: Boolean(this.current.horn) || Boolean(this.touchInput.horn),
+    };
   }
 
   status(): WheelConnectionStatus {
@@ -86,6 +95,10 @@ class FakeInput implements InputSource {
 
   triggerCameraToggle(): void {
     this.queuedToggle = true;
+  }
+
+  setTouchInput(input: DriveInput): void {
+    this.touchInput = input;
   }
 
   dispose(): void {}
@@ -311,5 +324,96 @@ describe("App", () => {
     fireEvent.click(unmuteBtn);
     expect(rig.audio.unlockCalls).toBe(2);
     expect(rig.audio.muted).toBe(false);
+  });
+
+  it("ignores mouse clicks on touch zones and reveals auto-fading controls on touch", () => {
+    const dispatchPointer = (
+      target: Element,
+      type: "pointerdown" | "pointermove" | "pointerup" | "pointercancel",
+      pointerId: number,
+      pointerType: "mouse" | "touch",
+      clientX = 0,
+    ) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperties(event, {
+        pointerId: { value: pointerId },
+        pointerType: { value: pointerType },
+        clientX: { value: clientX },
+        clientY: { value: 300 },
+        isPrimary: { value: true },
+        button: { value: 0 },
+      });
+      act(() => {
+        target.dispatchEvent(event);
+      });
+    };
+
+    const rig = createTestRig();
+    render(
+      <EdgesProvider edges={rig.edges}>
+        <App />
+      </EdgesProvider>,
+    );
+
+    const overlay = screen.getByTestId("touch-controls");
+    const leftZone = screen.getByTestId("touch-zone-left");
+    const wheel = screen.getByTestId("touch-wheel");
+    const gasPedal = screen.getByTestId("touch-pedal-gas");
+    const brakePedal = screen.getByTestId("touch-pedal-brake");
+    const hornButton = screen.getByTestId("touch-button-horn");
+
+    // Starts hidden until touched.
+    expect(overlay.getAttribute("data-visible")).toBe("false");
+    expect(wheel.getAttribute("data-visible")).toBe("false");
+
+    // Desktop mouse clicks never pop up touch controls.
+    dispatchPointer(leftZone, "pointerdown", 1, "mouse", 100);
+    dispatchPointer(gasPedal, "pointerdown", 2, "mouse", 600);
+    expect(overlay.getAttribute("data-visible")).toBe("false");
+
+    // Touching left zone shows controls and steers wheel as thumb drags.
+    dispatchPointer(leftZone, "pointerdown", 1, "touch", 100);
+    expect(overlay.getAttribute("data-visible")).toBe("true");
+    expect(wheel.getAttribute("data-visible")).toBe("true");
+
+    dispatchPointer(leftZone, "pointermove", 1, "touch", 175);
+    expect(rig.input.touchInput.steering).toBe(1);
+    expect(wheel.style.transform).toBe("rotate(110.0deg)");
+
+    // Multi-touch gas + horn while steering.
+    dispatchPointer(gasPedal, "pointerdown", 2, "touch", 620);
+    dispatchPointer(hornButton, "pointerdown", 3, "touch", 610);
+    expect(rig.input.touchInput.gas).toBe(true);
+    expect(rig.input.touchInput.horn).toBe(true);
+    expect(rig.input.touchInput.steering).toBe(1);
+
+    act(() => {
+      rig.scheduler.stepFrames(40, rig.clock);
+    });
+    expect(Number(screen.getByTestId("speed-value").textContent)).toBeGreaterThan(5);
+
+    // Swap gas -> brake/reverse.
+    dispatchPointer(gasPedal, "pointerup", 2, "touch");
+    dispatchPointer(hornButton, "pointerup", 3, "touch");
+    dispatchPointer(brakePedal, "pointerdown", 4, "touch", 540);
+    expect(rig.input.touchInput.gas).toBe(false);
+    expect(rig.input.touchInput.brakeReverse).toBe(true);
+    expect(rig.input.touchInput.horn).toBe(false);
+
+    // Release all fingers: stays visible briefly, then fades away after TOUCH_FADE_DELAY_SECS.
+    dispatchPointer(leftZone, "pointerup", 1, "touch");
+    dispatchPointer(brakePedal, "pointerup", 4, "touch");
+
+    act(() => {
+      rig.scheduler.stepFrames(10, rig.clock, 100);
+    });
+    expect(overlay.getAttribute("data-visible")).toBe("true");
+    expect(rig.input.touchInput.steering).toBe(0);
+
+    act(() => {
+      rig.scheduler.stepFrames(Math.ceil((TOUCH_FADE_DELAY_SECS * 1000) / 100), rig.clock, 100);
+    });
+    expect(overlay.getAttribute("data-visible")).toBe("false");
+    expect(wheel.getAttribute("data-visible")).toBe("false");
   });
 });

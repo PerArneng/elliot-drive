@@ -8,6 +8,7 @@ export type {
   KeyboardEventTargetLike,
   KeyboardInputSourceOptions,
 } from "./keyboard";
+export { TouchInputSource } from "./touch";
 export { WebHidT80Source } from "./webhid-t80";
 export type {
   HidApiLike,

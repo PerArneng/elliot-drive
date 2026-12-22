@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createDriveLoop, toHudState, type HudState } from "../core";
-import { INITIAL_DRIVE_SNAPSHOT, type DriveGear } from "../types/drive";
+import {
+  INITIAL_DRIVE_SNAPSHOT,
+  type DriveGear,
+  type DriveInput,
+} from "../types/drive";
 import { useEdges } from "./EdgesContext";
+import { TouchControls } from "./TouchControls";
 import "./styles.css";
 
 function gearLabel(gear: DriveGear): string {
@@ -25,6 +30,7 @@ export function App() {
   );
   const [connecting, setConnecting] = useState(false);
   const [muted, setMuted] = useState(() => audio?.isMuted() ?? false);
+  const [touchVisible, setTouchVisible] = useState(false);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -78,6 +84,13 @@ export function App() {
     input.triggerCameraToggle?.();
   }, [input]);
 
+  const handleTouchInput = useCallback(
+    (nextInput: DriveInput) => {
+      input.setTouchInput?.(nextInput);
+    },
+    [input],
+  );
+
   const handleToggleMute = useCallback(() => {
     const nextMuted = !muted;
     audio?.unlock();
@@ -115,7 +128,10 @@ export function App() {
     hud.wheelStatus === "connected-gamepad";
 
   return (
-    <main ref={viewportRef} className="drive-viewport">
+    <main
+      ref={viewportRef}
+      className={`drive-viewport${touchVisible ? " has-touch-controls" : ""}`}
+    >
       <canvas
         ref={canvasRef}
         className="drive-canvas"
@@ -242,6 +258,11 @@ export function App() {
           </div>
         </div>
       </div>
+
+      <TouchControls
+        onInputChange={handleTouchInput}
+        onVisibilityChange={setTouchVisible}
+      />
     </main>
   );
 }

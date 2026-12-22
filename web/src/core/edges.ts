@@ -16,6 +16,7 @@ export interface InputSource {
   status(): WheelConnectionStatus;
   connectWheel?(): Promise<void>;
   triggerCameraToggle?(): void;
+  setTouchInput?(input: DriveInput): void;
   dispose(): void;
 }
 

@@ -15,6 +15,7 @@ import {
   CombinedInputSource,
   GamepadInputSource,
   KeyboardInputSource,
+  TouchInputSource,
   WebHidT80Source,
   type HidApiLike,
   type HidConnectionEventLike,
@@ -346,5 +347,56 @@ describe("input edges", () => {
     expect(combined.read(0.05).cameraToggle).toBe(false);
 
     combined.dispose();
+  });
+
+  it("integrates TouchInputSource into CombinedInputSource with steering priority and cleanup", () => {
+    const target = new FakeKeyboardTarget();
+    const webhid = new WebHidT80Source({ hid: null });
+    const gamepad = new GamepadInputSource({ getGamepads: () => [] });
+    const touch = new TouchInputSource();
+    const keyboard = new KeyboardInputSource({ target });
+    const combined = new CombinedInputSource({ webhid, gamepad, touch, keyboard });
+
+    expect(touch.status()).toBe("unsupported");
+    expect(combined.status()).toBe("disconnected");
+
+    // Touch beats keyboard steering and OR-combines pedals and horn.
+    target.press("ArrowLeft");
+    combined.setTouchInput({
+      steering: 2.5,
+      gas: true,
+      brakeReverse: false,
+      cameraToggle: false,
+      horn: true,
+    });
+    expect(combined.read(0.05)).toEqual({
+      steering: 1,
+      gas: true,
+      brakeReverse: false,
+      cameraToggle: false,
+      horn: true,
+    });
+
+    // NaN touch steering sanitizes to 0 and falls back to keyboard.
+    combined.setTouchInput({
+      steering: Number.NaN,
+      gas: false,
+      brakeReverse: true,
+      cameraToggle: false,
+      horn: false,
+    });
+    const fallback = combined.read(0.05);
+    expect(fallback.steering).toBeLessThan(0);
+    expect(fallback.brakeReverse).toBe(true);
+    expect(fallback.gas).toBe(false);
+
+    // dispose resets touch input cleanly.
+    combined.dispose();
+    expect(touch.read()).toEqual({
+      steering: 0,
+      gas: false,
+      brakeReverse: false,
+      cameraToggle: false,
+    });
   });
 });

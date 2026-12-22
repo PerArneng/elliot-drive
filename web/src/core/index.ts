@@ -129,6 +129,26 @@ export type {
   T80RawReport,
 } from "./t80-hid";
 export {
+  DEFAULT_TOUCH_INPUT_CONFIG,
+  TOUCH_FADE_DELAY_SECS,
+  TOUCH_STEER_DEADZONE,
+  TOUCH_STEER_FULL_LOCK_PX,
+  TOUCH_STEER_RETURN_PER_SEC,
+  applyTouchDown,
+  applyTouchMove,
+  applyTouchUp,
+  createTouchInputState,
+  mapTouchSteerOffset,
+  stepTouchInput,
+  toTouchDriveInput,
+} from "./touch-input";
+export type {
+  TouchInputConfig,
+  TouchInputState,
+  TouchPointerRole,
+  TouchStepResult,
+} from "./touch-input";
+export {
   decodeCameraMode,
   decodeDriveGear,
   decodeSnapshot,
