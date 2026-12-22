@@ -4,6 +4,7 @@ import { NEUTRAL_DRIVE_INPUT } from "../types/drive";
 export const GAMEPAD_STEERING_AXIS = 0;
 export const GAMEPAD_HORN_BUTTON = 1;
 export const GAMEPAD_CAMERA_TOGGLE_BUTTON = 3;
+export const GAMEPAD_CAMERA_ALT_BUTTON = 9;
 export const GAMEPAD_LEFT_PADDLE_BUTTON = 4;
 export const GAMEPAD_RIGHT_PADDLE_BUTTON = 5;
 export const DEFAULT_GAMEPAD_DEADZONE = 0.06;
@@ -97,8 +98,12 @@ export function mapGamepadInput(
   const gas = gamepad.buttons[GAMEPAD_RIGHT_PADDLE_BUTTON]?.pressed === true;
   const brakeReverse =
     gamepad.buttons[GAMEPAD_LEFT_PADDLE_BUTTON]?.pressed === true;
-  const cameraToggle =
-    gamepad.buttons[GAMEPAD_CAMERA_TOGGLE_BUTTON]?.pressed === true;
+  const rawCameraToggle =
+    gamepad.buttons[GAMEPAD_CAMERA_TOGGLE_BUTTON]?.pressed === true ||
+    gamepad.buttons[GAMEPAD_CAMERA_ALT_BUTTON]?.pressed === true;
+  // On Android Chrome, T80's left metal paddle can alias onto button 3 alongside button 4;
+  // suppress camera toggle whenever a paddle is active so braking/gassing never flips the camera.
+  const cameraToggle = rawCameraToggle && !gas && !brakeReverse;
   const horn = gamepad.buttons[GAMEPAD_HORN_BUTTON]?.pressed === true;
 
   return {

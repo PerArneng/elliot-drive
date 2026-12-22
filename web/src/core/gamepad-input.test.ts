@@ -9,30 +9,49 @@ import { NEUTRAL_DRIVE_INPUT } from "../types/drive";
 
 function buttonsWithPressed(indices: readonly number[]) {
   const pressedSet = new Set(indices);
-  return Array.from({ length: 8 }, (_, idx) => ({ pressed: pressedSet.has(idx) }));
+  return Array.from({ length: 12 }, (_, idx) => ({ pressed: pressedSet.has(idx) }));
 }
 
 describe("gamepad-input", () => {
   it("maps axis 0 and R1/L1/Triangle/Circle buttons accurately", () => {
-    const input = mapGamepadInput({
+    const driving = mapGamepadInput({
       connected: true,
       axes: [0.53],
-      buttons: buttonsWithPressed([GAMEPAD_HORN_BUTTON, 3, 4, 5]),
+      buttons: buttonsWithPressed([GAMEPAD_HORN_BUTTON, 4, 5]),
     });
 
-    expect(input.steering).toBeCloseTo(0.5, 4);
-    expect(input.gas).toBe(true);
-    expect(input.brakeReverse).toBe(true);
-    expect(input.cameraToggle).toBe(true);
-    expect(input.horn).toBe(true);
+    expect(driving.steering).toBeCloseTo(0.5, 4);
+    expect(driving.gas).toBe(true);
+    expect(driving.brakeReverse).toBe(true);
+    expect(driving.cameraToggle).toBe(false);
+    expect(driving.horn).toBe(true);
 
+    // Camera toggle works on Triangle (3) or Start/Options (9) when paddles are not held.
     expect(
       mapGamepadInput({
         connected: true,
         axes: [0],
-        buttons: buttonsWithPressed([3, 4, 5]),
-      }).horn,
-    ).toBe(false);
+        buttons: buttonsWithPressed([3]),
+      }).cameraToggle,
+    ).toBe(true);
+    expect(
+      mapGamepadInput({
+        connected: true,
+        axes: [0],
+        buttons: buttonsWithPressed([9]),
+      }).cameraToggle,
+    ).toBe(true);
+
+    // Suppress camera toggle when left paddle (4) or right paddle (5) is held
+    // (prevents Android Chrome T80 left-paddle aliasing onto button 3 from flipping camera).
+    const aliasedBrake = mapGamepadInput({
+      connected: true,
+      axes: [0],
+      buttons: buttonsWithPressed([3, 4]),
+    });
+    expect(aliasedBrake.brakeReverse).toBe(true);
+    expect(aliasedBrake.cameraToggle).toBe(false);
+    expect(aliasedBrake.horn).toBe(false);
   });
 
   it("applies deadzone and clamps steering extremes", () => {

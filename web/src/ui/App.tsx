@@ -80,9 +80,14 @@ export function App() {
     };
   }, [audio, clock, engine, input, renderer, scheduler]);
 
-  const handleCameraToggle = useCallback(() => {
-    input.triggerCameraToggle?.();
-  }, [input]);
+  const handleCameraToggle = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.currentTarget.blur();
+      audio?.unlock();
+      input.triggerCameraToggle?.();
+    },
+    [audio, input],
+  );
 
   const handleTouchInput = useCallback(
     (nextInput: DriveInput) => {
@@ -91,12 +96,16 @@ export function App() {
     [input],
   );
 
-  const handleToggleMute = useCallback(() => {
-    const nextMuted = !muted;
-    audio?.unlock();
-    audio?.setMuted(nextMuted);
-    setMuted(nextMuted);
-  }, [audio, muted]);
+  const handleToggleMute = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.currentTarget.blur();
+      const nextMuted = !muted;
+      audio?.unlock();
+      audio?.setMuted(nextMuted);
+      setMuted(nextMuted);
+    },
+    [audio, muted],
+  );
 
   const handleConnectWheel = useCallback(() => {
     if (connecting || !input.connectWheel) {
