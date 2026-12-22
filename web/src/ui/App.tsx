@@ -123,9 +123,6 @@ export function App() {
   }, [connecting, input]);
 
   const isCockpit = hud.cameraMode === "cockpit";
-  const isWheelConnected =
-    hud.wheelStatus === "connected-webhid" ||
-    hud.wheelStatus === "connected-gamepad";
 
   return (
     <main
@@ -207,12 +204,15 @@ export function App() {
         </div>
 
         <div className="hud-corner hud-top-right">
-          {hud.wheelStatus === "disconnected" && (
+          {(hud.wheelStatus === "disconnected" ||
+            (hud.wheelStatus === "connected-gamepad" &&
+              Boolean(input.connectWheel))) && (
             <button
               type="button"
               className="hud-pill hud-button"
               onClick={handleConnectWheel}
               disabled={connecting}
+              title="Pair Thrustmaster T80 over WebHID for full steering wheel support"
             >
               <svg
                 className="hud-icon"
@@ -228,18 +228,29 @@ export function App() {
                 <circle cx="12" cy="12" r="2" />
                 <path d="M12 3v7M3.5 14l6.5-2M20.5 14L14 12" />
               </svg>
-              <span>Connect Wheel</span>
+              <span>
+                {hud.wheelStatus === "connected-gamepad"
+                  ? "Connect T80"
+                  : "Connect Wheel"}
+              </span>
             </button>
           )}
-          {isWheelConnected && (
+          {hud.wheelStatus === "connected-webhid" && (
             <div
               className="hud-pill hud-wheel-badge"
               aria-label="Steering wheel connected"
             >
               <span className="hud-dot" aria-hidden="true" />
-              <span>
-                {hud.wheelStatus === "connected-webhid" ? "T80" : "Wheel"}
-              </span>
+              <span>T80</span>
+            </div>
+          )}
+          {hud.wheelStatus === "connected-gamepad" && !input.connectWheel && (
+            <div
+              className="hud-pill hud-wheel-badge"
+              aria-label="Steering wheel connected"
+            >
+              <span className="hud-dot" aria-hidden="true" />
+              <span>Wheel</span>
             </div>
           )}
         </div>
